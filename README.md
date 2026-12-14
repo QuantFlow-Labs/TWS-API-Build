@@ -8,7 +8,7 @@ variant:
 | Toolchain | Dynamisch | Statisch |
 |---|---|---|
 | MSVC (Visual Studio 2026) | `dist\msvc\x64\shared\1050.02\` | `dist\msvc\x64\static\1050.02\` |
-| MinGW-w64 (LLVM-MinGW) | `dist\mingw\x64\shared\1050.02\` | `dist\mingw\x64\static\1050.02\` |
+| MinGW-w64 (GNU, MSYS2 UCRT64) | `dist\mingw\x64\shared\1050.02\` | `dist\mingw\x64\static\1050.02\` |
 | Linux (gcc/clang, via vcpkg) | `dist/linux/x64/shared/1050.02/` | `dist/linux/x64/static/1050.02/` |
 
 Elke install-map bevat de library, alle headers, de CMake-configbestanden
@@ -31,7 +31,7 @@ TWS-API-Build/
 │  ├─ twsapiConfig.cmake.in        # find_package(twsapi)-template
 │  ├─ bidConfig.cmake.in           # find_package(bid)-template
 │  └─ toolchains/
-│     ├─ mingw64.cmake             # LLVM-MinGW-toolchain (+ vcpkg-chain)
+│     ├─ mingw64.cmake             # GNU-MinGW-toolchain (+ vcpkg-chain)
 │     └─ vcpkg-chain.cmake         # vindt vcpkg-toolchain op elke machine
 ├─ vendor/
 │  └─ tws-api/
@@ -63,8 +63,8 @@ TWS-API-Build/
 - C++17 in je eigen project (headers + protobuf-gencode vereisen dit).
 - MSVC: `/MD`-runtime (`MultiThreadedDLL`/`MultiThreadedDebugDLL`) —
   standaard in Visual Studio-projecten; zie “Veelgemaakte fouten”.
-- CMake ≥ 3.21 wordt aanbevolen voor het gebruik van de presets
-  (linken kan ook met alleen `find_package`, zie §3).
+- CMake ≥ 3.25 voor de presets in dit project (preset-schema 6);
+  linken kan ook met alleen `find_package` vanaf CMake 3.16 (zie §2).
 
 De meegeleverde builds zijn **Release**. Voor Debug dezelfde library in
 Debug-configuratie herbouwen (§6) en je app in dezelfde configuratie linken.
@@ -85,7 +85,7 @@ Debug-configuratie herbouwen (§6) en je app in dezelfde configuratie linken.
 
 Beide libraries (twsapi én bid) worden uit broncode gebouwd; er is geen
 vooraf gebouwde binary meer nodig. De Intel BID-broncode staat vendored in
-`third_party\IntelRDFPMathLib\` (zie ook §5 en §7).
+`third_party\IntelRDFPMathLib\` (zie §7, “libbid bijwerken”).
 
 ---
 
@@ -137,12 +137,48 @@ de ABI die `twsapi` intern gebruikt (`__bid64_add`, `__bid64_from_string`, …)
 is dezelfde als in `source\cppclient\client\Decimal.cpp`. Zie
 `examples\bid-test\main.cpp` voor een rekenvoorbeeld (volume × prijs).
 
+Met de headers direct rekenen (geverifieerd op MSVC én MinGW — de
+include-volgorde is verplicht: eerst `bid_conf.h`, dan `bid_functions.h`):
+
+```cpp
+#include "bid_conf.h"
+#include "bid_functions.h"
+#include <cmath>
+
+unsigned int flags = 0;
+BID_UINT64 volume  = bid64_from_string(const_cast<char*>("1500.25"), 0, &flags);
+BID_UINT64 prijs   = bid64_from_string(const_cast<char*>("2.0"), 0, &flags);
+BID_UINT64 notional = bid64_mul(volume, prijs, 0, &flags);
+double waarde = bid64_to_binary64(notional, 0, &flags);   // 3000.5
+```
+
+Zonder de BID-headers kan ook: declareer de `__bid64_*`-functies zelf
+(`extern "C"`) zoals in `examples\bid-test\main.cpp` en in IBKR’s
+`Decimal.cpp` gebeurt.
+
 ### Runtime-vereisten per variant
 
 | | Dynamisch | Statisch |
 |---|---|---|
 | Te deployen DLL's | Alle DLL's uit `<prefix>\bin\` (`libtwsapi.dll`, `libprotobuf.dll`, de abseil-DLL's), plus de runtime-DLL's van je toolchain (MSVC: VC++-redistributable; MinGW: `libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll` uit de MinGW-`bin\` van je MSYS2-UCRT64-installatie) | géén twsapi-/protobuf-DLL's; de toolchain-runtime blijft wel nodig — MSVC: de `/MD`-CRT (`MSVCP140`/`VCRUNTIME140` of redistributable); MinGW-static: alsnog `libstdc++-6.dll`, `libgcc_s_seh-1.dll` en `libwinpthread-1.dll` uit de MinGW-`bin\` (geverifieerd met `objdump -p`) |
 | Linux | gedeelde libs in `<prefix>/lib`, `LD_LIBRARY_PATH` wijst erheen of rpath | alleen de systeem-C-runtime blijft over |
+
+### Zonder CMake (handmatig linken)
+
+Kan, maar wordt afgeraden — de statische variant heeft veel transitieve
+dependencies. Als het toch moet:
+
+- **Include-dir:** `<prefix>\include\twsapi` (en `<prefix>\include\bid` voor BID).
+- **Dynamisch:** link tegen de import-library in `<prefix>\lib\`
+  (MSVC: `twsapi.lib`; MinGW: `libtwsapi.dll.a`) plus `ws2_32.lib`;
+  deploy alle DLL’s uit `<prefix>\bin\` (§2, runtime-tabel).
+- **Statisch:** link tegen `libtwsapi` + **`libbid`** + alle
+  `libprotobuf*`/`absl_*`/`utf8_range*`-libraries uit dezelfde `<prefix>\lib\`
+  in één linker-invoer, plus `ws2_32`. De volgorde en volledigheid hiervan
+  regelt het CMake-target automatisch — vandaar de aanbeveling.
+- **Visual Studio-project:** *Additional Include Directories* →
+  `<prefix>\include\twsapi`; *Additional Library Directories* → `<prefix>\lib`;
+  runtime `/MD` (of `/MDd` voor Debug).
 
 ---
 
@@ -168,6 +204,18 @@ is dezelfde als in `source\cppclient\client\Decimal.cpp`. Zie
 
 > Nooit losse bestanden uit een prefix kopiëren — `find_package(twsapi)`
 > heeft de volledige map nodig (`share\`, `debug\` en `tools\` horen erbij).
+
+Artefactnamen per toolchain (allemaal in `lib\`, behalve de DLL’s in `bin\`):
+
+| | MSVC | MinGW (GNU) | Linux |
+|---|---|---|---|
+| Dynamisch | `bin\libtwsapi.dll`, `lib\twsapi.lib` | `bin\libtwsapi.dll`, `lib\libtwsapi.dll.a` | `lib\libtwsapi.so` |
+| Statisch | `lib\libtwsapi.lib` | `lib\libtwsapi.a` | `lib\libtwsapi.a` |
+| BID (altijd statisch) | `lib\libbid.lib` | `lib\libbid.a` | `lib\libbid.a` |
+
+Debug-artefacten krijgen de postfix `d` (bijv. `libtwsapid.lib` en
+`libbidd.lib`/`libbidd.a`). Gebruik bij voorkeur gewoon het CMake-target,
+dan hoef je hier nooit op te letten.
 
 ---
 
@@ -351,13 +399,45 @@ cmake --build --preset msvc-shared --parallel
 cmake --install build\msvc-shared --config Release
 ```
 
-### Linux
+### MinGW installeren (eenmalig, op deze Windows-machine al gedaan)
 
-Op de Linux-machine (vcpkg aanwezig, `VCPKG_ROOT` gezet):
+Gebruik de **UCRT64**-omgeving van MSYS2 (GNU gcc — LLVM-MinGW werkt niet
+voor protobuf, zie §1). Open een “MSYS2 UCRT64”-shell en installeer:
+
+```bash
+pacman -S --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make mingw-w64-ucrt-x86_64-ninja
+```
+
+Resultaat: `C:\msys64\ucrt64\bin\gcc.exe` (hiermee gebouwd: gcc 16.2.0).
+Gebruik bewust **niet** de `mingw64`-omgeving: die heeft hier een
+pakketconflict (`gcc-libs` vs nieuwe `libgcc`-splitsing) dat een volledige
+`-Syu` zou vereisen. Het matrixscript en de toolchain-file zoeken de
+UCRT64-`bin` eerst en zetten die ook op `PATH` voor vcpkg’s
+compiler-detectie.
+
+### Linux (andere machine)
+
+Prerequisites op de Linux-machine:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential cmake git curl zip unzip tar pkg-config
+cmake --version            # ≥ 3.25 nodig voor de presets (schema 6)
+
+git clone https://github.com/Microsoft/vcpkg.git ~/vcpkg
+~/vcpkg/bootstrap-vcpkg.sh
+export VCPKG_ROOT=~/vcpkg
+```
+
+Daarna in dit project:
 
 ```bash
 ./scripts/build-matrix.sh    # linux-shared + linux-static, incl. verificatie
 ```
+
+Verwachte output: beide varianten onder `dist/linux/x64/<variant>/1050.02/`
+en op het einde `ALL PASS`. Het script stelt `LD_LIBRARY_PATH` zelf in voor
+de consumer-runs van de gedeelde variant.
 
 De Linux-presets (`linux-shared`, `linux-static`) zijn via een
 host-conditie alleen op Linux zichtbaar. Standaard wordt op Linux de
@@ -390,6 +470,40 @@ Opmerkingen:
 - De presets op deze Windows-machine wijzen naar `C:\vcpkg`; op een andere
   machine lost `cmake\toolchains\vcpkg-chain.cmake` de toolchain op via
   `-DTWSAPI_VCPKG_CHAIN=…`, `$VCPKG_ROOT` of `.\vcpkg\`.
+- De MSVC-presets gebruiken de generatornaam van Visual Studio 2026
+  (`Visual Studio 18 2026`). Op een machine met een andere VS-versie pas je
+  die naam aan (bijv. `Visual Studio 17 2022`) — dat kan ook in een
+  `CMakeUserPresets.json` naast dit bestand, dan blijft het project-bestand
+  ongewijzigd.
+
+### CMake-opties (belangrijkste)
+
+| Optie | Standaard | Betekenis |
+|---|---|---|
+| `TWSAPI_VERSION` | `1050.02` | Vendor-versie onder `vendor\tws-api\` die gebouwd wordt. |
+| `TWSAPI_VENDOR_DIR` | afgeleid van `TWSAPI_VERSION` | Expliciet pad naar de vendor-drop (overschrijft vorige). |
+| `BUILD_SHARED_LIBS` | via preset | AAN = gedeelde `twsapi`, UIT = statische. De `bid`-library is altijd statisch. |
+| `TWSAPI_GEN_PROTOBUF` | AAN op Linux, UIT elders | Regenereer protobuf-code uit `source\proto\*.proto` in de build-tree i.p.v. de meegeleverde gencode te gebruiken. |
+| `TWSAPI_BUILD_BID` | AAN | AAN = libbid uit vendored broncode bouwen. UIT = terugvallen op een vooraf gebouwde libbid (`third_party\libbid\`). |
+| `BID_DROP_DIR` | `third_party\IntelRDFPMathLib` | Map met de Intel BID-broncode (`LIBRARY\src\` eronder). |
+| `TWSAPI_BID_LIBRARY` | — | Alleen bij fallback: pad naar een vooraf gebouwde `libbid.lib`/`.a`. |
+| `TWSAPI_BUILD_TESTCPPCLIENT` (alias `IBKR_BUILD_TESTCPPCLIENT`) | UIT | Bouw ook het IBKR-demoprogramma. |
+| `VCPKG_TARGET_TRIPLET` | via preset | vcpkg-triplet (zie preset-tabel hierboven). |
+| `TWSAPI_VCPKG_CHAIN` | — | Pad naar `vcpkg.cmake` waarmee de MinGW-toolchain de vcpkg-toolchain ketent. |
+| `CMAKE_MSVC_RUNTIME_LIBRARY` | triplet-afhankelijk | MSVC-CRT-keuze; standaard `/MD` via de MSVC-triplets. Wijkt alleen af als je hele project bewust `/MT` gebruikt — dan ook alle triplets statisch kiezen. |
+| `CMAKE_INSTALL_PREFIX` | via preset (`dist\…`) | Waar de install komt te staan. |
+
+### Verificatiestatus
+
+Geen unit-tests in dit project; verificatie = per toolchain×variant de
+voorbeelden `examples\consumer-test` (twsapi) en `examples\bid-test`
+(losse libbid) configureer+link+run, zoals `build-matrix` dat doet.
+
+| Toolchain | Shared | Static | Opmerking |
+|---|---|---|---|
+| MSVC x64 (VS 2026) | ✅ PASS | ✅ PASS | Statische exe importeert geen twsapi/protobuf-DLL’s (`dumpbin`). |
+| MinGW x64 (GNU UCRT64 gcc 16.2) | ✅ PASS | ✅ PASS | Statische exe importeert geen twsapi/protobuf-DLL’s, wél nog libstdc++/libgcc/winpth (`objdump`). LLVM-MinGW: ❌ werkt niet (`ld.lld`/`__start_pb_defaults`). |
+| Linux x64 | ⏳ script klaar | ⏳ script klaar | Nog te draaien op de Linux-machine: `./scripts/build-matrix.sh` moet eindigen met `ALL PASS`. |
 
 ---
 
@@ -471,7 +585,7 @@ TestCppClient.exe [host] [poort] [connectOptions]   # standaard 127.0.0.1:7496
 |---|---|---|
 | `LNK2038: mismatch detected for 'RuntimeLibrary'` (MSVC) | CRT-mismatch (`/MT` vs `/MD`, of Debug/Release door elkaar) | Zet je project op dezelfde runtime als de library: **`/MD`** (of `/MDd` voor Debug). Nooit prefixes/toolchains mengen. |
 | Runtime-crash bij API-aanroepen | Debug-exe met Release-library (of omgekeerd) | Overal dezelfde configuratie gebruiken. |
-| “DLL niet gevonden” (`libtwsapi.dll`, `libprotobuf.dll`, `abseil_dll.dll`, `libstdc++-6.dll`, …) | `bin\` van de prefix niet op `PATH` / niet naast de exe | DLL’s uit de prefix (en, bij MinGW, uit de LLVM-MinGW-`bin`) op `PATH` zetten of naast de exe kopiëren. Statisch linken vermijdt de twsapi/protobuf-DLL’s. |
+| “DLL niet gevonden” (`libtwsapi.dll`, `libprotobuf.dll`, `abseil_dll.dll`, `libstdc++-6.dll`, …) | `bin\` van de prefix niet op `PATH` / niet naast de exe | DLL’s uit de prefix (en, bij MinGW, uit de MinGW-`bin` van MSYS2-UCRT64) op `PATH` zetten of naast de exe kopiëren. Statisch linken vermijdt de twsapi/protobuf-DLL’s. |
 | `0xC000007B` / “bad image” | 32-bits app tegen x64-library, of verkeerde configuratie | App als **x64** bouwen, in dezelfde configuratie als de library. |
 | `LNK2019 … absl::lts_…` (statisch, MSVC) | Handmatig gelinkt zonder abseil-libraries, of een oude/ingekorte prefix gebruikt | `find_package(twsapi)` gebruiken met de volledige prefix (§3); handmatig: alle `absl_*.lib`/`utf8_range` uit `lib\` toevoegen. |
 | `Could NOT find Protobuf (missing: Protobuf_PROTOC_EXECUTABLE)` | Alleen `lib\include` van een prefix overgenomen | Volledige prefix gebruiken incl. `share\`, `debug\` en `tools\` (§6, stap payload-kopie). |
@@ -480,7 +594,10 @@ TestCppClient.exe [host] [poort] [connectOptions]   # standaard 127.0.0.1:7496
 | MinGW-exe start niet (“libstdc++-6.dll not found”) | MinGW-runtime-DLL’s ontbreken | De `bin\` van je MSYS2-UCRT64-installatie (hier: `C:\msys64\ucrt64\bin`) op `PATH` zetten of de DLL’s naast de exe kopiëren; of statisch linken tegen de `mingw-static`-prefix. |
 | `undefined symbol: __start_pb_defaults` (MinGW-linkfout) | LLVM-MinGW (`ld.lld`) kan protobufs sectiesymbolen niet maken | Gebruik GNU-MinGW (MSYS2 UCRT64, `ld.bfd`) als toolchain — zie §1. |
 | Protobuf-versiefouten na het regenereren van `.proto` | `protoc`-versie ≠ gencode-versie in de drop | De meegeleverde `tools\protobuf\protoc.exe` (5.29.5) gebruiken, of `-DTWSAPI_GEN_PROTOBUF` met de bij de triplet passende protoc (§6/§7). |
-| Preset-fout (“Invalid macro expansion…”) | Te oude CMake voor preset-versie 10 / `$env{}` in `toolchainFile` | Gebruik een recente CMake (≥ 3.25) en de meegeleverde `vcpkg-chain.cmake` i.p.v. een `$env{}`-pad in presets (§6). |
+| Preset-fout (“Invalid macro expansion…”) | Te oude CMake voor preset-versie 6 / `$env{}` in `toolchainFile` | Gebruik CMake ≥ 3.25 en de meegeleverde `vcpkg-chain.cmake` i.p.v. een `$env{}`-pad in presets (§6). |
+| “No CMAKE_C_COMPILER could be found” in vcpkg’s detect_compiler (MinGW) | De MinGW-`bin` staat niet op `PATH` (vcpkg’s subproces erft alleen `PATH`) | Gebruik `build-matrix.ps1` (zet de UCRT64-`bin` zelf vooraan op `PATH`) of voeg `C:\msys64\ucrt64\bin` handmatig aan je `PATH` toe. |
+| `undefined symbol: bid_fegetexceptflag` (GNU/MinGW/Linux) | Die twee BID-`fe*`-bronnen worden op GNU-platforms bewust uitgesloten (typedef-conflict met systeem-`<fenv.h>`, zie §7) | Gebruik de arithmetische BID-functies, of bouw met MSVC als je die twee symbolen echt nodig hebt. |
+| `target "bid" … not found` bij `find_package(twsapi)` in een statisch project | Oude/ingekorte prefix zonder meegeleverde `bid`-package | Gebruik een volledige, actuele `dist\…`-prefix uit dit project (§3); verouderde prefixen van vóór de herstructurering worden niet ondersteund. |
 
 ---
 

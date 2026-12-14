@@ -32,7 +32,8 @@ Build outputs are gitignored (`build/`, `dist/`).
   chaining vcpkg — vcpkg's compiler detection only inherits PATH),
   `cmake/toolchains/vcpkg-chain.cmake` (finds vcpkg toolchain via
   `-DTWSAPI_VCPKG_CHAIN`, `$VCPKG_ROOT`, `.\vcpkg`, `C:/vcpkg`).
-- `CMakePresets.json` (schema 10 — needed for `$env{}`-free macro rules;
+- `CMakePresets.json` (schema 6, CMake ≥ 3.25; the chain-toolchain file
+  avoids `$env{}` macros in presets entirely;
   `installPresets` does not exist in CMake, install with
   `cmake --install build/<preset>`): `msvc-shared/static`,
   `mingw-shared/static`, `linux-shared/static` (host-conditioned).
@@ -90,8 +91,7 @@ Build outputs are gitignored (`build/`, `dist/`).
   (`git config --global --add safe.directory C:/vcpkg` already set).
 - Linux: user builds on a **different Linux machine** — deliverable there is
   presets + `scripts/build-matrix.sh` + README §6/7; cannot be verified here.
-  Linux presets need CMake ≥ 3.25-ish (preset schema 10 needs CMake 4-ish —
-  adjust `version` down and drop `$env{}`-free fields if their CMake is older).
+  Linux presets need CMake ≥ 3.25 (preset schema 6).
 - Physical project folder is still named `TWS API 1050.02` (junctions from
   `C:\Users\Opencode\Projects\` and `D:\Users\andre\Projects\` point at
   targets not visible from the agent sandbox). Rename is a manual host step:
