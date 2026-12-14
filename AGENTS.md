@@ -98,10 +98,16 @@ Build outputs are gitignored (`build/`, `dist/`).
   as synthetic junction targets inside this agent sandbox, where the
   workspace is presented via `C:\Users\Opencode\Projects\...`). Desired end
   state: that directory renamed to `D:\Users\andre\Projects\TWS-API-Build`.
-  `scripts/rename-project.ps1` handles the real-directory case (and the
-  visible-junction case) and aborts safely in the sandbox; run it on the
-  host in a normal PowerShell with VS/OpenCode closed, then reopen the
-  session from the new path and rebuild one variant.
+  `scripts/rename-project.ps1` does a same-parent (sibling) rename of the
+  script's own project folder and aborts in the sandbox (detects both
+  `OPENCODE_SESSION_ID` and `\Users\Opencode\` paths — the integrated
+  terminal may lack the env var). NEVER cross-drive `Move-Item` a project
+  folder: it copies then deletes and fails halfway on locked `.git` files
+  (happened 2026-12-14; recovered by restoring `.git` from the partial copy
+  and root files from git — source was intact, partial dest deleted).
+  Run it on the host from the parent folder with VS/OpenCode closed
+  (Explorer rename is equivalent), then reopen from the new path and
+  rebuild one variant.
 
 ## Verification status
 

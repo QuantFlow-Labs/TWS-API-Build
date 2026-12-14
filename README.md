@@ -556,16 +556,25 @@ een weergave-artefact van de sandbox). De gewenste eindstaat is dus simpel:
 die ene echte map heet `TWS-API-Build`, verder blijft alles erin staan.
 
 Doe dit op de hostmachine, in een **gewone PowerShell** (niet in een
-OpenCode-terminal — dat is de sandbox, waar het script veilig abort zonder
+OpenCode-terminal — dat is de sandbox; het script detecteert dat via
+`OPENCODE_SESSION_ID` en de `…\Users\Opencode\…`-pad en abort veilig zonder
 wijzigingen), met Visual Studio en OpenCode gesloten. Controleer eerst dat
 je echt op de host zit: `$env:OPENCODE_SESSION_ID` moet leeg zijn en de
-prompt mag **niet** `C:\Users\Opencode\…` tonen.
+prompt mag **niet** `C:\Users\Opencode\…` tonen. Draai het script vanuit de
+bovenliggende map; het hernoemt altijd alleen binnen dezelfde map
+(sibling-rename — nooit een verplaatsing tussen schijven, dat kopieert en
+verwijdert en kan halverwege stuklopen op vergrendelde bestanden):
 
 ```powershell
-cd "D:\Users\andre\Projects\TWS API 1050.02"
-.\scripts\rename-project.ps1 -WhatIf   # preview
-.\scripts\rename-project.ps1           # hernoemt de map naar TWS-API-Build
+cd "D:\Users\andre\Projects"
+& '.\TWS API 1050.02\scripts\rename-project.ps1' -WhatIf   # preview
+& '.\TWS API 1050.02\scripts\rename-project.ps1'           # hernoemt de map naar TWS-API-Build
 ```
+
+Eenvoudigst is handmatig in de Verkenner: map `TWS API 1050.02` →
+`TWS-API-Build` hernoemen (apps gesloten, daarna heropenen vanuit de nieuwe
+map). Het script doet in feite hetzelfde, met een controle dat de map er
+echt uitziet als dit project.
 
 Het script hernoemt de echte map naar
 `D:\Users\andre\Projects\TWS-API-Build` (en ruimt echte junctions op als
