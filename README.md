@@ -373,9 +373,19 @@ De library praat via een socket met een draaiende **TWS** of **IB Gateway**.
 
 ## 6. Zelf (opnieuw) bouwen
 
-Het superproject in de root kiest de vendor-versie
-(`-DTWSAPI_VERSION=…`, standaard de enige aanwezige drop) en bouwt eerst de
-`bid`-library uit `third_party\IntelRDFPMathLib\`, daarna `twsapi`.
+Het superproject in de root kiest de vendor-versie via
+`-DTWSAPI_VERSION=…` (standaard **hardcoded `1050.02`** in de root-
+`CMakeLists.txt` — er wordt niets automatisch gedetecteerd) en bouwt eerst
+de `bid`-library uit `third_party\IntelRDFPMathLib\`, daarna `twsapi` uit
+`vendor\tws-api\<versie>\`. Wie een nieuwere drop neerzet, moet de pins
+meebewerken (§7 — checklist onderaan die paragraaf).
+
+Het matrixscript is **incrementeel**: ongewijzigde bronbestanden worden
+niet opnieuw gecompileerd. Voor een echt schone rebuild roep je eerst de
+betreffende build-tree weg (`build\<preset>\`, inclusief `vcpkg_installed\`
+— vcpkg bouwt protobuf dan opnieuw per triplet, traag) of alleen de
+CMake-cache (`CMakeCache.txt` + `CMakeFiles\`, zie §9 bij hernoemde
+projectmap), en draai je daarna het script opnieuw.
 
 ### Windows (MSVC + MinGW) — matrixscript
 
@@ -391,13 +401,25 @@ naar `dist\…`, kopieert de vcpkg-payload (`bin/lib/include/share/debug/tools`)
 ernaast en verifieert vervolgens `examples\consumer-test` én
 `examples\bid-test` tegen elke install. Einde met `ALL PASS` of exitcode ≠ 0.
 
-Losse presets kan ook:
+Losse presets kan ook — maar kopieer daarna wél de vcpkg-payload ernaast,
+anders is de prefix onbruikbaar (§3):
 
 ```powershell
 cmake --preset msvc-shared
 cmake --build --preset msvc-shared --parallel
 cmake --install build\msvc-shared --config Release
+
+# payload-kopie (analoog aan Copy-Payload in scripts\build-matrix.ps1):
+$preset = 'msvc-shared'; $triplet = 'x64-windows'; $dst = 'dist\msvc\x64\shared\1050.02'
+Copy-Item "build\$preset\vcpkg_installed\$triplet\bin\*" "$dst\bin" -Force
+Copy-Item "build\$preset\vcpkg_installed\$triplet\lib\*" "$dst\lib" -Force
+robocopy "build\$preset\vcpkg_installed\$triplet\include" "$dst\include" /E
+robocopy "build\$preset\vcpkg_installed\$triplet\share"   "$dst\share"   /E
+robocopy "build\$preset\vcpkg_installed\$triplet\debug"   "$dst\debug"   /E
+robocopy "build\$preset\vcpkg_installed\$triplet\tools"   "$dst\tools"   /E
 ```
+
+Op Linux is dat `cp -a build/<preset>/vcpkg_installed/<triplet>/{lib,bin,include,share,debug,tools}` naar de prefix (zo doet `scripts\build-matrix.sh` het). Robocopy-uitgangscodes 0–7 zijn normaal; pas > 7 is een echte fout.
 
 ### MinGW installeren (eenmalig, op deze Windows-machine al gedaan)
 
@@ -435,7 +457,7 @@ Daarna in dit project:
 ./scripts/build-matrix.sh    # linux-shared + linux-static, incl. verificatie
 ```
 
-Verwachte output: beide varianten onder `dist/linux/x64/<variant>/1050.02/`
+Verwachte output: beide varianten onder `dist/linux/x64/<variant>/<versie>/`
 en op het einde `ALL PASS`. Het script stelt `LD_LIBRARY_PATH` zelf in voor
 de consumer-runs van de gedeelde variant.
 
@@ -459,9 +481,11 @@ Windows-gencode niet bij de Linux-protobuf hoort; bron van waarheid is
 
 Opmerkingen:
 
-- `cmake --install` alleen is **niet** zelfstandig: het `twsapi`-target lost
-  zijn protobuf-dependencies op via de meegekopieerde CMake-configs. Het
-  matrixscript voert de payload-kopie daarom automatisch uit.
+- `cmake --install` alleen is **niet** zelfstandig: de geïnstalleerde
+  library verwijst naar de protobuf/abseil-CMake-configs uit de
+  vcpkg-payload. Kopieer die payload er altijd naast (zie hierboven) of
+  gebruik het matrixscript, dat dit automatisch doet. Zonder `share\`,
+  `debug\` en `tools\` faalt `find_package(twsapi)` bij consumers.
 - Voor Debug: bouw met `--config Debug` en installeer in dezelfde prefix;
   artefacten krijgen dan de postfix `d` (bijv. `libtwsapid.lib` bij MSVC-statisch).
 - Optioneel: `-DTWSAPI_BUILD_TESTCPPCLIENT=ON` bouwt ook het IBKR-demoprogramma.
@@ -501,95 +525,170 @@ voorbeelden `examples\consumer-test` (twsapi) en `examples\bid-test`
 
 | Toolchain | Shared | Static | Opmerking |
 |---|---|---|---|
-| MSVC x64 (VS 2026) | ✅ PASS | ✅ PASS | Statische exe importeert geen twsapi/protobuf-DLL’s (`dumpbin`). |
-| MinGW x64 (GNU UCRT64 gcc 16.2) | ✅ PASS | ✅ PASS | Statische exe importeert geen twsapi/protobuf-DLL’s, wél nog libstdc++/libgcc/winpth (`objdump`). LLVM-MinGW: ❌ werkt niet (`ld.lld`/`__start_pb_defaults`). |
+| MSVC x64 (VS 2026) | ✅ PASS | ✅ PASS | Opnieuw geverifieerd 2026-12-14. Statische exe importeert geen twsapi/protobuf-DLL’s (`dumpbin`). |
+| MinGW x64 (GNU UCRT64 gcc 16.2) | ✅ PASS | ✅ PASS | Opnieuw geverifieerd 2026-12-14. Statische exe importeert geen twsapi/protobuf-DLL’s, wél nog libstdc++/libgcc/winpth (`objdump`). LLVM-MinGW: ❌ werkt niet (`ld.lld`/`__start_pb_defaults`). |
 | Linux x64 | ⏳ script klaar | ⏳ script klaar | Nog te draaien op de Linux-machine: `./scripts/build-matrix.sh` moet eindigen met `ALL PASS`. |
 
 ---
 
 ## 7. Nieuwe TWS API-versie droppen
 
-1. Pak de gedownloade IBKR-drop uit naar een tijdelijke map.
-2. Draai in dit project:
+Zo maak je van een nieuwe IBKR-drop gebouwde libraries. Er zijn twee
+routes: het PowerShell-script (Windows, aanbevolen) en handmatig (nodig op
+Linux, waar geen PowerShell-script draait). Het eindresultaat is in beide
+gevallen gelijk: een nieuwe map `vendor\tws-api\<versie>\` met de
+overlay eroverheen, bijgewerkte pins, en daarna een volledige
+matrixbuild (§6) die `dist\…\<versie>\` vult en eindigt met `ALL PASS`.
+
+1. Pak de gedownloade IBKR-drop uit naar een tijdelijke map en controleer
+   de structuur: `source\cppclient\client\`, `source\proto\`,
+   `samples\Cpp\TestCppClient\` en `API_VersionNum.txt` (daarin staat de
+   exacte versie, bijv. `API_Version=1051.00` — gebruik die als
+   `<versie>` hieronder en als mapnaam).
+
+2. **Windows-route** — draai in dit project:
 
    ```powershell
    .\scripts\new-tws-version.ps1 -Version 1051.00 -DropPath C:\temp\tws-api-1051 -UpdatePins
    ```
 
-   Het script kopieert `source\`, `samples\` en `API_VersionNum.txt` naar
-   `vendor\tws-api\1051.00\`, kopieert de overlay-CMakebestanden van de vorige
-   versie eroverheen, past `patches\<vorige-versie>\platformspecific.patch`
+   Het script kopieert `source\`, `samples\`, `API_VersionNum.txt` en
+   (indien aanwezig) `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES` naar
+   `vendor\tws-api\1051.00\`, kopieert de drie overlay-CMakebestanden van
+   de vorige versie eroverheen, past `patches\<vorige-versie>\platformspecific.patch`
    toe (of kopieert de gepatchte header als fallback), detecteert de
-   protobuf-gencodeversie en stelt de passende vcpkg-baseline voor.
-   Met `-UpdatePins` worden ook `vcpkg.json`, `CMakePresets.json` en de
-   standaardversie in de root-`CMakeLists.txt` bijgewerkt.
-3. Review de diff (`git diff vendor\tws-api\1051.00`) — IBKR kan tussen
-   versies bestanden hebben gewijzigd; de overlay veronderstelt de oude
-   bestandsindeling.
-4. Bouw en verifieer alles: `.\scripts\build-matrix.ps1` (Windows) resp.
-   `./scripts/build-matrix.sh` (Linux). Verwijder eventueel oude `build\`-trees
-   als de vcpkg-baseline is gewijzigd.
+   protobuf-gencodeversie uit de eerste `*.pb.h`-header en stelt de
+   passende vcpkg-baseline voor. Met `-UpdatePins` worden ook de
+   `builtin-baseline` in `vcpkg.json`, de install-prefixes in
+   `CMakePresets.json` en de standaardversie in de root-`CMakeLists.txt`
+   bijgewerkt (controleer die diffs altijd — zie stap 4).
+
+   **Linux-/handmatige route** (zelfde resultaat, vanuit de projectroot):
+
+   ```bash
+   NIEUW=1051.00; OUD=1050.02; DROP=/pad/naar/uitgepakte/drop
+   mkdir -p vendor/tws-api/$NIEUW
+   cp -a $DROP/source $DROP/samples vendor/tws-api/$NIEUW/
+   cp -a $DROP/API_VersionNum.txt vendor/tws-api/$NIEUW/
+   for f in LICENSE NOTICE THIRD_PARTY_LICENSES; do
+     [ -e $DROP/$f ] && cp -a $DROP/$f vendor/tws-api/$NIEUW/
+   done
+   # overlay-CMakebestanden van de vorige versie:
+   cp vendor/tws-api/$OUD/CMakeLists.txt vendor/tws-api/$NIEUW/
+   cp vendor/tws-api/$OUD/source/cppclient/client/CMakeLists.txt \
+      vendor/tws-api/$NIEUW/source/cppclient/client/
+   [ -d vendor/tws-api/$NIEUW/samples/Cpp/TestCppClient ] && \
+     cp vendor/tws-api/$OUD/samples/Cpp/TestCppClient/CMakeLists.txt \
+        vendor/tws-api/$NIEUW/samples/Cpp/TestCppClient/
+   # platformspecific.h-patch (paden zijn relatief aan de versiemap):
+   git -C vendor/tws-api/$NIEUW apply --check $PWD/patches/$OUD/platformspecific.patch \
+     && git -C vendor/tws-api/$NIEUW apply $PWD/patches/$OUD/platformspecific.patch
+   ```
+
+   Past de patch niet schoon (IBKR heeft de header gewijzigd), kopieer dan
+   de gepatchte header van de vorige versie over `platformspecific.h` en
+   bekijk het verschil extra zorgvuldig in stap 3.
+
+3. Review wat er tussen versies is veranderd. Let op: `git diff` toont
+   niets voor een nieuwe, nog untracked map — vergelijk daarom gericht:
+   - `…\<nieuw>\source\cppclient\client\platformspecific.h` versus de
+     vorige versie: het verschil mag **alleen** de patch zijn
+     (`TWSAPI_BUILDING_DLL`/`TWSAPI_USING_DLL`, zie
+     `patches\<oud>\README.md`).
+   - Bestandslijsten `client\*.cpp`, `client\protobuf\*.pb.h/.cc` en
+     `source\proto\*.proto` oud vs. nieuw: `file(GLOB …)` pikt nieuwe
+     bestanden automatisch op bij de volgende configure, maar verwijderde/
+     hernoemde bestanden kunnen de overlay-CMake verwachten.
+   - De drie overlay-`CMakeLists.txt`: veronderstellen de oude
+     bestandsindeling; bij IBKR-wijzigingen aanpassen.
+
+4. Werk de pins bij (het script doet stap a+b grotendeels; handmatig alles):
+   a. Root-`CMakeLists.txt`: standaardwaarde van `TWSAPI_VERSION`.
+   b. `CMakePresets.json`: het versie-deel van alle zes
+      `CMAKE_INSTALL_PREFIX`-waarden.
+   c. `vcpkg.json`: `builtin-baseline` op de commit waar protobuf ==
+      de gencodeversie van de drop (het script zoekt die op) **én**
+      `version-string` handmatig op de nieuwe versie zetten.
+   d. Deze README: versie/opties in §6–§10 (§10-versieregel, paden met
+      `<versie>`, verificatietabel) en `AGENTS.md` op de nieuwe versie
+      zetten.
+   Zonder deze sync installeren de presets naar de oude
+   versie-prefix terwijl de matrixscripts de versie afleiden uit de
+   laatst-gesorteerde map onder `vendor\tws-api\` — payload en
+   verificatie belanden dan in een andere `dist\`-map dan de library.
+
+5. Bouw en verifieer alles: `.\scripts\build-matrix.ps1` (Windows) resp.
+   `./scripts/build-matrix.sh` (Linux). Verwijder vóór de configure oude
+   `build\`-trees als de vcpkg-baseline is gewijzigd of de projectmap is
+   verplaatst/hernoemd (anders cache-mismatch, zie §9); `vcpkg_installed\`
+   zit per build-tree, dus een nieuwe baseline vereist verse trees.
+   Verwacht per toolchain×variant een map
+   `dist\<toolchain>\x64\<variant>\<nieuw>\` met o.a. `lib\cmake\twsapi\`
+   en `tools\protobuf\protoc` erin, en eindoordeel `ALL PASS`
+   (consumer-test + bid-test per variant). `TestCppClient` is nooit
+   onderdeel van deze poort (§8).
 
 IBKR wijzigt de protobuf-versie soms mee met een nieuwe API-versie; als de
-gegenereerde code in de drop een andere versie meldt dan de gepinde, schakel
-dan `TWSAPI_GEN_PROTOBUF` in of voer de baseline-stap uit het script uit.
+gegenereerde code in de drop een andere versie meldt dan de gepinde, óf
+de baseline uit stap 4c op de gedetecteerde gencodeversie zetten (en
+build-trees vernieuwen), óf met `-DTWSAPI_GEN_PROTOBUF` (standaard AAN op
+Linux) de code uit `source\proto\*.proto` genereren met de protoc van de
+triplet. Meng nooit gencode van de ene protobuf-versie met headers/libs
+van een andere.
 
 ### libbid bijwerken
 
-Vervang de map `third_party\IntelRDFPMathLib\` door een nieuwere Intel
-RDFP Math Library-download (zelfde indeling met `LIBRARY\`), en regenereer
-indien nodig `cmake\bid-sources.cmake` uit de nieuwe `makefile.mak`
-(`BID_OBJS`-lijst). Zie `cmake\build-bid.cmake` voor de details van de
-gehanteerde configuratie (`CALL_BY_REF=0`, `GLOBAL_RND=0`, `GLOBAL_FLAGS=0`).
+1. Vervang de map `third_party\IntelRDFPMathLib\` door een nieuwere Intel
+   RDFP Math Library-download (zelfde indeling: `LIBRARY\src\`,
+   `LIBRARY\makefile.mak`, en behoud `eula.txt`).
+2. Vergelijk de kernbronnen: `cmake\bid-sources.cmake` bevat de 226
+   `BID_OBJS`-bestanden uit Intels `makefile.mak` (instructie bovenaan dat
+   bestand: parse de `BID_OBJS`-regels — zoek op `BID_OBJS` in plaats van
+   vaste regelnummers, die kunnen per release schuiven). Alleen als er
+   bestanden bij zijn gekomen, verdwenen of hernoemd zijn, regenereer je
+   die lijst. De FLOAT128/FLOAT53 `dpml_*`-helpers blijven bewust
+   uitgesloten (meerdere keren gecompileerd met verschillende defines;
+   zie de header van `cmake\build-bid.cmake`).
+3. Wijzig de compile-defines in `cmake\build-bid.cmake` niet, tenzij de
+   nieuwe Intel-release of IBKR's `Intel_lib_build.txt` dat voorschrijft:
+   `DECIMAL_CALL_BY_REFERENCE=0`, `DECIMAL_GLOBAL_ROUNDING=0`,
+   `DECIMAL_GLOBAL_EXCEPTION_FLAGS=0`, `USE_COMPILER_F128/F80_TYPE=0`,
+   plus `WINDOWS`/`LINUX` per platform.
+4. Bouw en verifieer alles (§6): `bid-test` **én** `consumer-test` (die
+   via `Decimal` dezelfde `__bid64_*`-ABI gebruikt) moeten per
+   toolchain×variant `PASS` geven. Komen er linkfouten naar ontbrekende
+   symbolen, controleer dan of een kernbestand uit de nieuwe release
+   ontbreekt in `cmake\bid-sources.cmake`.
 
 Let op: op GNU-platforms (MinGW/Linux) worden `bid_fegetexceptflag.c` en
 `bid_fesetexceptflag.c` uitgesloten — Intels `fexcept_t`-typedef botst daar
 met de systeem-`<fenv.h>`. Niets anders in BID verwijst naar die twee
 symbolen; op MSVC worden ze wel meegebouwd.
 
-### Projectmap hernoemen naar TWS-API-Build (eenmalig, handmatig)
+### Projectmap verplaatsen of hernoemen
 
-Op je hostmachine is `D:\Users\andre\Projects\TWS API 1050.02` gewoon een
-echte map (de `C:\TWS API 1050.02`/`D:\TWS API 1050.02`-rootmappen die een
-agent-sandbox als junction-doelen toont, bestaan op de host niet — dat is
-een weergave-artefact van de sandbox). De gewenste eindstaat is dus simpel:
-die ene echte map heet `TWS-API-Build`, verder blijft alles erin staan.
+De projectmap heet inmiddels `TWS-API-Build` (host: `D:\Users\andre\Projects\TWS-API-Build`).
+Verplaats/hernoem je hem ooit nog eens, doe dat dan alleen op de
+hostmachine, met Visual Studio en OpenCode gesloten, en **nooit** met een
+cross-drive `Move-Item` (dat kopieert en verwijdert en loopt halverwege
+stuk op vergrendelde `.git`-bestanden). `scripts\rename-project.ps1` doet
+een veilige sibling-rename (zelfde map) en abort in een OpenCode-sandbox;
+de Verkenner-manier (map hernoemen, apps gesloten) is hetzelfde.
 
-Doe dit op de hostmachine, in een **gewone PowerShell** (niet in een
-OpenCode-terminal — dat is de sandbox; het script detecteert dat via
-`OPENCODE_SESSION_ID` en de `…\Users\Opencode\…`-pad en abort veilig zonder
-wijzigingen), met Visual Studio en OpenCode gesloten. Controleer eerst dat
-je echt op de host zit: `$env:OPENCODE_SESSION_ID` moet leeg zijn en de
-prompt mag **niet** `C:\Users\Opencode\…` tonen. Draai het script vanuit de
-bovenliggende map; het hernoemt altijd alleen binnen dezelfde map
-(sibling-rename — nooit een verplaatsing tussen schijven, dat kopieert en
-verwijdert en kan halverwege stuklopen op vergrendelde bestanden):
-
-```powershell
-cd "D:\Users\andre\Projects"
-& '.\TWS API 1050.02\scripts\rename-project.ps1' -WhatIf   # preview
-& '.\TWS API 1050.02\scripts\rename-project.ps1'           # hernoemt de map naar TWS-API-Build
-```
-
-Eenvoudigst is handmatig in de Verkenner: map `TWS API 1050.02` →
-`TWS-API-Build` hernoemen (apps gesloten, daarna heropenen vanuit de nieuwe
-map). Het script doet in feite hetzelfde, met een controle dat de map er
-echt uitziet als dit project.
-
-Het script hernoemt de echte map naar
-`D:\Users\andre\Projects\TWS-API-Build` (en ruimt echte junctions op als
-die er op jouw machine wél zijn). Daarna heropen je OpenCode vanuit de
-nieuwe map, controleer je `git status` (moet schoon zijn) en bouw je
-minimaal één variant opnieuw als regressiecheck, bijv.
+**Verplicht na elke verplaatsing/hernoeming:** verwijder per build-tree
+`CMakeCache.txt` + `CMakeFiles\` onder `build\` (de `vcpkg_installed\`
+mag blijven staan) — of verwijder de hele `build\`-boom. Anders faalt de
+configure met “*CMakeCache.txt directory … is different than the directory
+… where CMakeCache.txt was created*” (op 2026-12-14 zo ervaren na de
+hernoeming naar `TWS-API-Build`). Daarna minimaal één variant opnieuw
+bouwen als regressiecheck, bijv.
 `.\scripts\build-matrix.ps1 -Toolchains msvc -Linkages shared`.
-Handmatig via de Verkenner kan ook: map `TWS API 1050.02` →
-`TWS-API-Build` hernoemen met dezelfde voorwaarden.
 
 ---
 
 ## 8. Het IBKR-voorbeeldprogramma (TestCppClient)
 
-`vendor\tws-api\1050.02\samples\Cpp\TestCppClient\` is een interactief
+`vendor\tws-api\<versie>\samples\Cpp\TestCppClient\` is een interactief
 demonstratieprogramma — geen testsuite. Het verstuurt o.a. demo-orders;
 gebruik het **alleen met een paper account** en een draaiende TWS/Gateway.
 Bouwen: configureer met `-DTWSAPI_BUILD_TESTCPPCLIENT=ON` (zie §6) of open
@@ -620,16 +719,18 @@ TestCppClient.exe [host] [poort] [connectOptions]   # standaard 127.0.0.1:7496
 | “No CMAKE_C_COMPILER could be found” in vcpkg’s detect_compiler (MinGW) | De MinGW-`bin` staat niet op `PATH` (vcpkg’s subproces erft alleen `PATH`) | Gebruik `build-matrix.ps1` (zet de UCRT64-`bin` zelf vooraan op `PATH`) of voeg `C:\msys64\ucrt64\bin` handmatig aan je `PATH` toe. |
 | `undefined symbol: bid_fegetexceptflag` (GNU/MinGW/Linux) | Die twee BID-`fe*`-bronnen worden op GNU-platforms bewust uitgesloten (typedef-conflict met systeem-`<fenv.h>`, zie §7) | Gebruik de arithmetische BID-functies, of bouw met MSVC als je die twee symbolen echt nodig hebt. |
 | `target "bid" … not found` bij `find_package(twsapi)` in een statisch project | Oude/ingekorte prefix zonder meegeleverde `bid`-package | Gebruik een volledige, actuele `dist\…`-prefix uit dit project (§3); verouderde prefixen van vóór de herstructurering worden niet ondersteund. |
+| `CMakeCache.txt directory … is different than …` / *“source … does not match the source … used to generate cache”* bij configure | Projectmap verplaatst/hernoemd sinds de build-tree is aangemaakt (cache bevat het oude pad) | Verwijder per tree `CMakeCache.txt` + `CMakeFiles\` in `build\<preset>\` (of de hele tree) en configureer opnieuw; `vcpkg_installed\` mag blijven (§7, “Projectmap verplaatsen”). |
+| Nieuwe versie gebouwd, maar `dist\…\<nieuwe-versie>\` ontbreekt/onvolledig of de verificatie leest een oude prefix | Pins niet gesynchroniseerd: preset-prefixes/root-standaard verwijzen nog naar de oude versie, terwijl de matrixscripts de laatste gesorteerde vendor-map gebruiken (§7 stap 4) | Werk root-`CMakeLists.txt`, `CMakePresets.json` en `vcpkg.json` bij (script: `-UpdatePins`), verwijder oude build-trees en bouw opnieuw. |
 
 ---
 
 ## 10. Licenties en versie-informatie
 
-- **IBKR TWS API**: GPL-3.0 (zie `vendor\tws-api\1050.02\LICENSE` en de
+- **IBKR TWS API**: GPL-3.0 (zie `vendor\tws-api\<versie>\LICENSE` en de
   headers in de bronbestanden). Controleer wat dit betekent voor je eigen
   applicatie/distributie; dit is geen juridisch advies.
 - **Protobuf / abseil**: BSD-3-Clause / Apache-2.0 (zie
-  `vendor\tws-api\1050.02\THIRD_PARTY_LICENSES\`).
+  `vendor\tws-api\<versie>\THIRD_PARTY_LICENSES\`).
 - **Intel BID-library**: Intel-licentie, zie
   `third_party\IntelRDFPMathLib\eula.txt`.
 - Versies: TWS API **1050.02** (`vendor\tws-api\1050.02\API_VersionNum.txt`),
