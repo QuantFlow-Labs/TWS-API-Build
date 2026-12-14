@@ -49,7 +49,7 @@ TWS-API-Build/
 │  ├─ build-matrix.ps1             # Windows: MSVC + MinGW bouwen/testen
 │  ├─ build-matrix.sh              # Linux: bouwen/testen
 │  ├─ new-tws-version.ps1          # nieuwe TWS-versie droppen
-│  └─ rename-project.ps1           # projectmap hernoemen (handstap)
+│  └─ rename-project.ps1           # junction -> echte map TWS-API-Build (handstap)
 ├─ dist/                           # gebouwde install-prefixes per toolchain
 └─ build/                          # CMake-build-trees per preset
 ```
@@ -547,21 +547,32 @@ Let op: op GNU-platforms (MinGW/Linux) worden `bid_fegetexceptflag.c` en
 met de systeem-`<fenv.h>`. Niets anders in BID verwijst naar die twee
 symbolen; op MSVC worden ze wel meegebouwd.
 
-### Projectmap hernoemen (eenmalig, handmatig)
+### Projectmap: van junction naar echte map (eenmalig, handmatig)
 
-De eigenlijke map heet nu nog `TWS API 1050.02`. Sluit Visual Studio en
-andere programma’s die de map gebruiken, en draai op de hostmachine:
+De paden `…\Projects\TWS API 1050.02` zijn nu **junctions** naar echte
+mappen op de schijfroots (`C:\TWS API 1050.02` resp.
+`D:\TWS API 1050.02`). Gewenste eindstaat: **één echte map**
+`D:\Users\andre\Projects\TWS-API-Build\` met alles erin, niets meer op de
+schijfroots en geen junctions meer.
+
+Doe dit op de hostmachine (buiten een agent-sandbox — daar zijn de
+junction-doelen onzichtbaar en abort het script veilig zonder wijzigingen),
+met Visual Studio en OpenCode gesloten:
 
 ```powershell
+cd "D:\Users\andre\Projects\TWS API 1050.02"
 .\scripts\rename-project.ps1 -WhatIf   # preview
-.\scripts\rename-project.ps1           # hernoemt naar TWS-API-Build
+.\scripts\rename-project.ps1           # verplaatst echt, verwijdert junctions
+# optioneel, als agent-tooling het C:-pad nodig heeft:
+.\scripts\rename-project.ps1 -KeepMirrorJunction
 ```
 
-Het script hernoemt de onderliggende map en herstelt daarna de bestaande
-junction-paden, zodat openstaande verwijzingen blijven werken. Bouw daarna
-minimaal één variant opnieuw — de geïnstalleerde statische config bevatte
-vroeger een absoluut BID-pad; met de broncode-build is dat verleden tijd,
-maar een regressiecheck blijft verstandig.
+Het script verplaatst de echte map naar `D:\Users\andre\Projects\TWS-API-Build`,
+verwijdert daarna de oude junction-links en eventuele lege restmappen op de
+roots (niet-lege restanten meldt het alleen, die verwijder je handmatig na
+controle). Heropen daarna OpenCode vanuit de nieuwe map, controleer
+`git status` (moet schoon zijn) en bouw minimaal één variant opnieuw als
+regressiecheck, bijv. `.\scripts\build-matrix.ps1 -Toolchains msvc -Linkages shared`.
 
 ---
 

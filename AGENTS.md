@@ -92,11 +92,15 @@ Build outputs are gitignored (`build/`, `dist/`).
 - Linux: user builds on a **different Linux machine** — deliverable there is
   presets + `scripts/build-matrix.sh` + README §6/7; cannot be verified here.
   Linux presets need CMake ≥ 3.25 (preset schema 6).
-- Physical project folder is still named `TWS API 1050.02` (junctions from
-  `C:\Users\Opencode\Projects\` and `D:\Users\andre\Projects\` point at
-  targets not visible from the agent sandbox). Rename is a manual host step:
-  `scripts/rename-project.ps1` (preview with `-WhatIf` first, close VS),
-  then rebuild one variant. Do not attempt the rename from inside the sandbox.
+- Physical layout: `C:\Users\Opencode\Projects\TWS API 1050.02` and
+  `D:\Users\andre\Projects\TWS API 1050.02` are junctions to root folders
+  (`C:\TWS API 1050.02` / `D:\TWS API 1050.02`) that are NOT visible from the
+  agent sandbox — never try to rename/move targets from here (the script
+  aborts safely in that case). Desired end state (user decision): ONE real
+  directory `D:\Users\andre\Projects\TWS-API-Build\`, junctions and root
+  folders gone. `scripts/rename-project.ps1` implements exactly that and
+  must be run on the host (close VS/OpenCode first, preview with `-WhatIf`),
+  then reopen the session from the new path and rebuild one variant.
 
 ## Verification status
 
