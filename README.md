@@ -557,7 +557,9 @@ die ene echte map heet `TWS-API-Build`, verder blijft alles erin staan.
 
 Doe dit op de hostmachine, in een **gewone PowerShell** (niet in een
 OpenCode-terminal — dat is de sandbox, waar het script veilig abort zonder
-wijzigingen), met Visual Studio en OpenCode gesloten:
+wijzigingen), met Visual Studio en OpenCode gesloten. Controleer eerst dat
+je echt op de host zit: `$env:OPENCODE_SESSION_ID` moet leeg zijn en de
+prompt mag **niet** `C:\Users\Opencode\…` tonen.
 
 ```powershell
 cd "D:\Users\andre\Projects\TWS API 1050.02"

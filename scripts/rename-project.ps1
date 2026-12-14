@@ -4,25 +4,26 @@
   so the project is one self-contained folder with the agreed name.
 
 .DESCRIPTION
-  Run this on the HOST machine in a normal PowerShell (not inside an agent
-  sandbox terminal), after closing Visual Studio and OpenCode.
+  Run this on the HOST machine in a normal PowerShell window (Start menu /
+  Windows Terminal - NOT the integrated terminal inside OpenCode), after
+  closing Visual Studio and OpenCode.
 
-  Two host layouts are handled:
-   1. Real directory (the normal case on the host):
-      D:\Users\andre\Projects\TWS API 1050.02 is a real folder. It is
-      renamed in place to ...\Projects\TWS-API-Build.
-   2. Junction layout (if the Projects paths are junctions whose targets
-      exist): the target folder is moved to the destination and the old
-      junction links are removed.
+  The script determines the project directory from its own location first
+  (the folder containing scripts\), then:
+    * real directory (normal host layout): renamed in place to
+      ...\Projects\TWS-API-Build;
+    * junction with a visible target: the target folder is moved and the
+      old junction links are removed.
 
-  Safety: inside an agent sandbox the junction targets are not visible
-  (the sandbox mounts the workspace differently). In that case the script
-  aborts WITHOUT changing anything - run it on the host instead.
+  Safety: inside an agent sandbox the OPENCODE_SESSION_ID environment
+  variable is set and the real folders are not visible. The script then
+  aborts without changing anything and tells you how to run it properly.
 
 .EXAMPLE
+  # In a NORMAL PowerShell window (prompt must NOT show C:\Users\Opencode):
+  cd "D:\Users\andre\Projects\TWS API 1050.02"
   .\scripts\rename-project.ps1 -WhatIf
   .\scripts\rename-project.ps1
-  .\scripts\rename-project.ps1 -Destination D:\Users\andre\Projects\TWS-API-Build -KeepMirrorJunction
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -32,10 +33,35 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+if (-not [string]::IsNullOrWhiteSpace($env:OPENCODE_SESSION_ID)) {
+    Write-Error @"
+This terminal belongs to an OpenCode agent sandbox (OPENCODE_SESSION_ID is set,
+prompt shows C:\Users\Opencode\...). From here the real folders are not visible
+and the script must not move anything.
+
+Do this instead:
+  1. Close OpenCode and Visual Studio completely.
+  2. Open a NORMAL PowerShell window from the Start menu (not in OpenCode).
+     Check: $env:OPENCODE_SESSION_ID should print nothing, and the prompt
+     should show your own user path (e.g. PS C:\Users\andre>).
+  3. Run:
+       cd "D:\Users\andre\Projects\TWS API 1050.02"
+       .\scripts\rename-project.ps1 -WhatIf
+       .\scripts\rename-project.ps1
+Nothing was changed.
+"@
+}
+
+# The project directory is the folder containing this script's folder.
+$scriptProjectDir = Split-Path $PSScriptRoot -Parent
+if (-not (Test-Path "$scriptProjectDir\CMakeLists.txt")) {
+    throw "Sanity check failed: $scriptProjectDir does not look like this project (no CMakeLists.txt). Nothing changed."
+}
+
 $candidates = @(
+    $scriptProjectDir,
     'D:\Users\andre\Projects\TWS API 1050.02',
-    (Get-Location).Path,
-    'C:\Users\Opencode\Projects\TWS API 1050.02'
+    (Get-Location).Path
 ) | Select-Object -Unique
 
 $realDirs = @()
@@ -48,20 +74,25 @@ foreach ($path in $candidates) {
     if ($target -and (Test-Path $target)) {
         $junctions += [pscustomobject]@{ Path = $path; Target = $target }
     } elseif ($target) {
-        # Junction-like entry whose target is not visible (agent sandbox).
         $invisibleTargets += $target
     } else {
-        # No target: a real directory (normal host layout).
         $realDirs += $path
     }
+}
+
+# Fallback: on a real host the script's own folder IS the real directory,
+# even if PowerShell reports a phantom junction target for it.
+if ($realDirs.Count -eq 0 -and $junctions.Count -eq 0 -and (Test-Path "$scriptProjectDir\CMakeLists.txt")) {
+    Write-Host "Treating script location as the real project directory: $scriptProjectDir"
+    $realDirs += $scriptProjectDir
 }
 
 if ($realDirs.Count -eq 0 -and $junctions.Count -eq 0) {
     Write-Error @"
 No real project directory found, and junction target(s) are not visible from here:
 $($invisibleTargets -join ', ')
-This is expected inside an agent sandbox. Run this script on the host in a
-normal PowerShell (close Visual Studio and OpenCode first), from:
+Run this script on the host in a normal PowerShell (close Visual Studio and
+OpenCode first), from:
   cd "D:\Users\andre\Projects\TWS API 1050.02"
 Nothing was changed.
 "@
@@ -69,7 +100,8 @@ Nothing was changed.
 
 # --- Case 1: real directory (normal host layout) ---------------------------
 if ($realDirs.Count -gt 0) {
-    $source = @($realDirs | Where-Object { $_ -like '*andre*' }) | Select-Object -First 1
+    $source = @($realDirs | Where-Object { $_ -eq $scriptProjectDir }) | Select-Object -First 1
+    if (-not $source) { $source = @($realDirs | Where-Object { $_ -like '*andre*' }) | Select-Object -First 1 }
     if (-not $source) { $source = $realDirs[0] }
     if ($source -eq $Destination) {
         Write-Host "Already renamed: $source"
@@ -79,11 +111,10 @@ if ($realDirs.Count -gt 0) {
         throw "Destination already exists: $Destination - remove it or choose another -Destination."
     }
     if ($PSCmdlet.ShouldProcess("$source -> $Destination", 'Rename real project directory')) {
+        # Leave the folder being renamed before moving it.
+        Set-Location (Split-Path $source -Parent)
         Move-Item $source $Destination
         Write-Host "renamed: $source -> $Destination"
-    }
-    if ($realDirs.Count -gt 1) {
-        Write-Warning "Other candidate directories also exist (check manually): $($realDirs -join ', ')"
     }
     Write-Host "`nDone. Reopen OpenCode from $Destination, then run 'git status' and rebuild one variant:"
     Write-Host "  .\scripts\build-matrix.ps1 -Toolchains msvc -Linkages shared"
