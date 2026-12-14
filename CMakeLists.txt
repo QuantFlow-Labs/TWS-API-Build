@@ -1,141 +1,46 @@
-# C++ TWS API
+# TWS-API-Build — superproject
 #
-# Copyright (C) 2013-2026  Interactive Brokers LLC
+# Builds the Interactive Brokers TWS API C++ client library (twsapi) and the
+# Intel BID decimal library (bid) from vendored, versioned sources:
 #
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
+#   vendor/tws-api/<version>/     raw IBKR drop + our CMake overlay (see patches/)
+#   third_party/IntelRDFPMathLib/ Intel BID sources (LIBRARY/)
 #
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program. If not, see <https://www.gnu.org/licenses/>.
-
+# Select the TWS API version with -DTWSAPI_VERSION=<version> or a preset
+# (see CMakePresets.json). Linkage (shared/static) follows BUILD_SHARED_LIBS.
 cmake_minimum_required(VERSION 3.16)
-project( IBKR LANGUAGES CXX )
-if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE "Debug")
-endif()
+project(TwsApiBuild LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# For some reason cmake/ninja checks whether the system headers have changed, causing the entire project to rebuild each time
-# This patch seems to fix it, ripped from https://stackoverflow.com/questions/47087237/cmake-and-ninja-rebuild-unnecessary-files
-if (CMAKE_GENERATOR MATCHES "Ninja")
-    file(WRITE "${CMAKE_BINARY_DIR}/CLANGMakeRulesOverwrite.cmake"
-            "STRING(REPLACE \"-MD\" \"-MMD\" CMAKE_DEPFILE_FLAGS_C \"\${CMAKE_DEPFILE_FLAGS_C}\")\n"
-            "STRING(REPLACE \"-MD\" \"-MMD\" CMAKE_DEPFILE_FLAGS_CXX \"\${CMAKE_DEPFILE_FLAGS_CXX}\")\n"
-    )
-    set(CMAKE_USER_MAKE_RULES_OVERRIDE "${CMAKE_BINARY_DIR}/CLANGMakeRulesOverwrite.cmake" CACHE INTERNAL "")
-endif ()
-
-if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT MSVC)
-    set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -D_GLIBCXX_DEBUG")
-    set(CMAKE_DEBUG_POSTFIX d)
-    message(STATUS "Setting libCXX debug flag")
+# --- Select vendor version -------------------------------------------------
+set(TWSAPI_VERSION "1050.02" CACHE STRING "TWS API version under vendor/tws-api/")
+set(TWSAPI_VENDOR_DIR "${CMAKE_SOURCE_DIR}/vendor/tws-api/${TWSAPI_VERSION}"
+    CACHE PATH "Directory of the selected IBKR vendor drop")
+if(NOT EXISTS "${TWSAPI_VENDOR_DIR}/source/cppclient/client/EClient.h")
+    message(FATAL_ERROR
+        "TWS API vendor drop '${TWSAPI_VERSION}' not found at ${TWSAPI_VENDOR_DIR}. "
+        "Drop the extracted IBKR package there (see scripts/new-tws-version.ps1) "
+        "or select another version with -DTWSAPI_VERSION=<version>.")
 endif()
 
-option(ENABLE_LINTER "Run linter" OFF)
-option(ENABLE_LINTER_ERROR "Run linter with errors" OFF)
-if(${ENABLE_LINTER})
-    find_program(TIDY NAMES clang-tidy-10 clang-tidy)
-    if(${TIDY} STREQUAL "TIDY-NOTFOUND")
-        message(FATAL_ERROR "clang-tidy not found! Necessary for linting!")
-    else()
-        message(STATUS "Found clang-tidy in ${TIDY}")
-    endif()
-    if(${ENABLE_LINTER_ERROR})
-        set(CMAKE_CXX_CLANG_TIDY
-            ${TIDY};
-            --warnings-as-errors=*;
-            --checks=readability-*,-readability-magic-numbers,performance-*,portability-*,modernize-*,-modernize-use-trailing-return-type,-cppcoreguidelines-*;
-        )
-        set(CMAKE_C_CLANG_TIDY
-            ${TIDY};
-            --warnings-as-errors=*;
-            --checks=readability-*,-readability-magic-numbers,performance-*,portability-*,-clang-analyzer-security.insecureAPI.*;
-        )
-        add_compile_options(-Werror)
-    else()
-        set(CMAKE_CXX_CLANG_TIDY
-            ${TIDY};
-            --checks=readability-*,-readability-magic-numbers,performance-*,portability-*,modernize-*,-modernize-use-trailing-return-type,-cppcoreguidelines-*;
-        )
-        set(CMAKE_C_CLANG_TIDY
-            ${TIDY};
-            --checks=readability-*,-readability-magic-numbers,performance-*,portability-*,-clang-analyzer-security.insecureAPI.*;
-        )
+# Package version for twsapiConfigVersion.cmake: prefer the drop's own
+# API_VersionNum.txt ("API_Version=1050.02") over the folder name.
+set(TWSAPI_PACKAGE_VERSION "${TWSAPI_VERSION}")
+if(EXISTS "${TWSAPI_VENDOR_DIR}/API_VersionNum.txt")
+    file(STRINGS "${TWSAPI_VENDOR_DIR}/API_VersionNum.txt" _version_line REGEX "API_Version=")
+    if(_version_line MATCHES "API_Version=([0-9.]+)")
+        set(TWSAPI_PACKAGE_VERSION "${CMAKE_MATCH_1}")
     endif()
 endif()
+message(STATUS "TWS-API-Build: TWS API ${TWSAPI_PACKAGE_VERSION} from ${TWSAPI_VENDOR_DIR}")
 
-add_subdirectory("source/cppclient/client/")
-option(IBKR_BUILD_TESTCPPCLIENT "Whether or not to build the TWS API example/test client" FALSE)
-if( IBKR_BUILD_TESTCPPCLIENT )
-    find_package( Threads )
-    add_subdirectory("samples/Cpp/TestCppClient/")
+# --- Intel BID library (standalone package + twsapi dependency) -----------
+option(TWSAPI_BUILD_BID "Build the Intel BID library from vendored sources" ON)
+if(TWSAPI_BUILD_BID)
+    include("${CMAKE_SOURCE_DIR}/cmake/build-bid.cmake")
 endif()
 
-set(CLANG_FORMAT_EXCLUDE_PATTERNS "build" "vcpkg")
-file(GLOB_RECURSE ALL_SOURCE_FILES *.cpp *.h *.c)
-foreach (SOURCE_FILE ${ALL_SOURCE_FILES})
-    foreach (EXCLUDE_PATTERN ${CLANG_FORMAT_EXCLUDE_PATTERNS})
-        string(FIND ${SOURCE_FILE} ${EXCLUDE_PATTERN} PROJECT_TRDPARTY_DIR_FOUND)
-        if (NOT ${PROJECT_TRDPARTY_DIR_FOUND} EQUAL -1)
-            list(REMOVE_ITEM ALL_SOURCE_FILES ${SOURCE_FILE})
-        endif ()
-    endforeach()
-endforeach ()
-
-find_program(FORMAT clang-format clang-format-10)
-add_custom_target(
-    format
-    COMMAND ${FORMAT}
-    -style=file
-    -i
-    ${ALL_SOURCE_FILES}
-)
-
-# install directories can be user defined
-set(INSTALL_LIB_DIR lib CACHE PATH "Installation directory for libraries.")
-set(INSTALL_BIN_DIR bin CACHE PATH "Installation directory for binaries.")
-set(INSTALL_INCLUDE_DIR include CACHE PATH "Installation directory for header files.")
-set(INSTALL_CMAKE_DIR lib/cmake/twsapi CACHE PATH "Installation directory for CMake files.")
-
-# Make relative paths absolute (needed later on)
-foreach(p LIB BIN INCLUDE CMAKE)
-  set(var INSTALL_${p}_DIR)
-  if(NOT IS_ABSOLUTE "${${var}}")
-    set(${var} "${CMAKE_INSTALL_PREFIX}/${${var}}")
-  endif()
-endforeach()
-
-# set up include-directories
-include_directories(
-  "${PROJECT_SOURCE_DIR}"   # to find foo/foo.h
-  "${PROJECT_BINARY_DIR}")  # to find foo/config.h
-
-# Create the twsapiConfig.cmake and twsapiConfigVersion.cmake files (install tree)
-include(CMakePackageConfigHelpers)
-configure_package_config_file(
-  "${PROJECT_SOURCE_DIR}/twsapiConfig.cmake.in"
-  "${PROJECT_BINARY_DIR}/twsapiConfig.cmake"
-  INSTALL_DESTINATION "${INSTALL_CMAKE_DIR}")
-write_basic_package_version_file(
-  "${PROJECT_BINARY_DIR}/twsapiConfigVersion.cmake"
-  VERSION 1050.02
-  COMPATIBILITY SameMajorVersion)
-
-# Install the twsapiConfig.cmake and twsapiConfigVersion.cmake
-install(FILES
-  "${PROJECT_BINARY_DIR}/twsapiConfig.cmake"
-  "${PROJECT_BINARY_DIR}/twsapiConfigVersion.cmake"
-  DESTINATION "${INSTALL_CMAKE_DIR}" COMPONENT dev)
-
-# Install the export set for use with the install-tree
-install(EXPORT twsapi-targets DESTINATION
-  "${INSTALL_CMAKE_DIR}" COMPONENT dev)
+# --- TWS API library (overlay CMakeLists inside the vendor drop) ----------
+add_subdirectory("${TWSAPI_VENDOR_DIR}")

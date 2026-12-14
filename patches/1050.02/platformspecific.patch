@@ -1,0 +1,19 @@
+diff --git a/source/cppclient/client/platformspecific.h b/source/cppclient/client/platformspecific.h
+--- a/source/cppclient/client/platformspecific.h
++++ b/source/cppclient/client/platformspecific.h
+@@ -23,10 +23,14 @@
+ 
+ #if defined(_WIN32)
+ 
+-#ifdef TWSAPIDLL
++#if defined(TWSAPIDLL) || defined(TWSAPI_BUILDING_DLL)
+ #ifndef TWSAPIDLLEXP
+ #define TWSAPIDLLEXP __declspec(dllexport)
+ #endif
++#elif defined(TWSAPI_USING_DLL)
++#ifndef TWSAPIDLLEXP
++#define TWSAPIDLLEXP __declspec(dllimport)
++#endif
+ #endif
+ 
+ #define assert ASSERT

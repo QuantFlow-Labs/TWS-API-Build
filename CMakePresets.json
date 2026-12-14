@@ -1,0 +1,135 @@
+﻿{
+    "version":  10,
+    "cmakeMinimumRequired":  {
+                                 "major":  3,
+                                 "minor":  25,
+                                 "patch":  0
+                             },
+    "configurePresets":  [
+                             {
+                                 "name":  "msvc-shared",
+                                 "displayName":  "MSVC x64 shared",
+                                 "generator":  "Visual Studio 18 2026",
+                                 "architecture":  {
+                                                      "value":  "x64",
+                                                      "strategy":  "set"
+                                                  },
+                                 "toolchainFile": "${sourceDir}/cmake/toolchains/vcpkg-chain.cmake",
+                                 "binaryDir":  "${sourceDir}/build/msvc-shared",
+                                 "cacheVariables":  {
+                                                        "BUILD_SHARED_LIBS":  "ON",
+                                                        "VCPKG_TARGET_TRIPLET":  "x64-windows",
+                                                        "CMAKE_INSTALL_PREFIX":  "${sourceDir}/dist/msvc/x64/shared/1050.02"
+                                                    }
+                             },
+                             {
+                                 "name":  "msvc-static",
+                                 "displayName":  "MSVC x64 static",
+                                 "generator":  "Visual Studio 18 2026",
+                                 "architecture":  {
+                                                      "value":  "x64",
+                                                      "strategy":  "set"
+                                                  },
+                                 "toolchainFile": "${sourceDir}/cmake/toolchains/vcpkg-chain.cmake",
+                                 "binaryDir":  "${sourceDir}/build/msvc-static",
+                                 "cacheVariables":  {
+                                                        "BUILD_SHARED_LIBS":  "OFF",
+                                                        "VCPKG_TARGET_TRIPLET":  "x64-windows-static-md",
+                                                        "CMAKE_INSTALL_PREFIX":  "${sourceDir}/dist/msvc/x64/static/1050.02"
+                                                    }
+                             },
+                             {
+                                 "name":  "mingw-shared",
+                                 "displayName":  "MinGW x64 shared",
+                                 "generator":  "MinGW Makefiles",
+                                 "toolchainFile":  "${sourceDir}/cmake/toolchains/mingw64.cmake",
+                                 "binaryDir":  "${sourceDir}/build/mingw-shared",
+                                 "cacheVariables":  {
+                                                        "BUILD_SHARED_LIBS":  "ON",
+                                                        "CMAKE_BUILD_TYPE":  "Release",
+                                                        "TWSAPI_VCPKG_CHAIN":  "C:/vcpkg/scripts/buildsystems/vcpkg.cmake",
+                                                        "VCPKG_TARGET_TRIPLET":  "x64-mingw-dynamic",
+                                                        "CMAKE_INSTALL_PREFIX":  "${sourceDir}/dist/mingw/x64/shared/1050.02"
+                                                    }
+                             },
+                             {
+                                 "name":  "mingw-static",
+                                 "displayName":  "MinGW x64 static",
+                                 "generator":  "MinGW Makefiles",
+                                 "toolchainFile":  "${sourceDir}/cmake/toolchains/mingw64.cmake",
+                                 "binaryDir":  "${sourceDir}/build/mingw-static",
+                                 "cacheVariables":  {
+                                                        "BUILD_SHARED_LIBS":  "OFF",
+                                                        "CMAKE_BUILD_TYPE":  "Release",
+                                                        "TWSAPI_VCPKG_CHAIN":  "C:/vcpkg/scripts/buildsystems/vcpkg.cmake",
+                                                        "VCPKG_TARGET_TRIPLET":  "x64-mingw-static",
+                                                        "CMAKE_INSTALL_PREFIX":  "${sourceDir}/dist/mingw/x64/static/1050.02"
+                                                    }
+                             },
+                             {
+                                 "name":  "linux-shared",
+                                 "displayName":  "Linux x64 shared",
+                                 "condition":  {
+                                                   "type":  "equals",
+                                                   "lhs":  "${hostSystemName}",
+                                                   "rhs":  "Linux"
+                                               },
+                                 "generator":  "Unix Makefiles",
+                                 "toolchainFile": "${sourceDir}/cmake/toolchains/vcpkg-chain.cmake",
+                                 "binaryDir":  "${sourceDir}/build/linux-shared",
+                                 "cacheVariables":  {
+                                                        "BUILD_SHARED_LIBS":  "ON",
+                                                        "CMAKE_BUILD_TYPE":  "Release",
+                                                        "VCPKG_TARGET_TRIPLET":  "x64-linux",
+                                                        "CMAKE_INSTALL_PREFIX":  "${sourceDir}/dist/linux/x64/shared/1050.02"
+                                                    }
+                             },
+                             {
+                                 "name":  "linux-static",
+                                 "displayName":  "Linux x64 static",
+                                 "condition":  {
+                                                   "type":  "equals",
+                                                   "lhs":  "${hostSystemName}",
+                                                   "rhs":  "Linux"
+                                               },
+                                 "generator":  "Unix Makefiles",
+                                 "toolchainFile": "${sourceDir}/cmake/toolchains/vcpkg-chain.cmake",
+                                 "binaryDir":  "${sourceDir}/build/linux-static",
+                                 "cacheVariables":  {
+                                                        "BUILD_SHARED_LIBS":  "OFF",
+                                                        "CMAKE_BUILD_TYPE":  "Release",
+                                                        "VCPKG_TARGET_TRIPLET":  "x64-linux-release",
+                                                        "CMAKE_INSTALL_PREFIX":  "${sourceDir}/dist/linux/x64/static/1050.02"
+                                                    }
+                             }
+                         ],
+    "buildPresets":  [
+                         {
+                             "name":  "msvc-shared",
+                             "configurePreset":  "msvc-shared",
+                             "configuration":  "Release"
+                         },
+                         {
+                             "name":  "msvc-static",
+                             "configurePreset":  "msvc-static",
+                             "configuration":  "Release"
+                         },
+                         {
+                             "name":  "mingw-shared",
+                             "configurePreset":  "mingw-shared"
+                         },
+                         {
+                             "name":  "mingw-static",
+                             "configurePreset":  "mingw-static"
+                         },
+                         {
+                             "name":  "linux-shared",
+                             "configurePreset":  "linux-shared"
+                         },
+                         {
+                             "name":  "linux-static",
+                             "configurePreset":  "linux-static"
+                         }
+                     ]
+}
+

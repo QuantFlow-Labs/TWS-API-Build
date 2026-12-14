@@ -1,0 +1,21 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+# Emulate vcpkg's cmake wrapper: protobuf's module-compat layer requires
+# Protobuf_PROTOC_EXECUTABLE, normally set by the vcpkg toolchain. Point it
+# at the protoc shipped in this prefix (tools/protobuf/protoc.exe) so plain
+# find_package(twsapi) works without the toolchain. CONFIG also matters:
+# the FindProtobuf module would drop the static absl interface deps.
+if(NOT Protobuf_PROTOC_EXECUTABLE)
+  find_program(Protobuf_PROTOC_EXECUTABLE NAMES protoc
+    PATHS "${PACKAGE_PREFIX_DIR}/tools/protobuf" NO_DEFAULT_PATH)
+endif()
+find_dependency(Protobuf CONFIG)
+find_dependency(Threads)
+# Static builds reference the `bid` target (LINK_ONLY) in their interface;
+# the from-source BID package is installed into the same prefix.
+@TWSAPI_CONFIG_FIND_BID@
+
+include("${CMAKE_CURRENT_LIST_DIR}/twsapi-targets.cmake")
+
+check_required_components(twsapi)

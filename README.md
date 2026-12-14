@@ -1,65 +1,99 @@
-# TWS API 1050.02 — C++ library (dynamisch + statisch linken)
+# TWS-API-Build — TWS API 1050.02 C++ libraries (MSVC, MinGW en Linux)
 
-Dit project bevat de **Interactive Brokers TWS API C++-client library**
-(`twsapi`), gebouwd en klaar om in je eigen C++-applicatie te linken.
-Er zijn twee varianten gebouwd, getest en geïnstalleerd:
+Dit project bouwt de **Interactive Brokers TWS API C++-client library**
+(`twsapi`) én de **Intel BID-decimal-library** (`bid`) uit meegeleverde
+broncode, voor drie toolchains en telkens in een dynamische en statische
+variant:
 
-| Variant | Installatiemap | Belangrijkste artefacten |
+| Toolchain | Dynamisch | Statisch |
 |---|---|---|
-| **Dynamisch (SHARED)** | `install-shared\` | `bin\libtwsapi.dll`, `lib\twsapi.lib` (import-library) |
-| **Statisch (STATIC)** | `install-static\` | `lib\libtwsapi.lib` (wordt volledig in je exe gelinkt) |
+| MSVC (Visual Studio 2026) | `dist\msvc\x64\shared\1050.02\` | `dist\msvc\x64\static\1050.02\` |
+| MinGW-w64 (LLVM-MinGW) | `dist\mingw\x64\shared\1050.02\` | `dist\mingw\x64\static\1050.02\` |
+| Linux (gcc/clang, via vcpkg) | `dist/linux/x64/shared/1050.02/` | `dist/linux/x64/static/1050.02/` |
 
-Beide varianten zijn x64, **Release**, **C++17** en gebruiken de dynamische
-MSVC-C-runtime (`/MD`). Protobuf-versie: **5.29.5** (C++ 29.5) — de meegeleverde
-gegenereerde `*.pb.cc/.h`-bestanden horen exact bij die versie.
+Elke install-map bevat de library, alle headers, de CMake-configbestanden
+(`find_package(...)`) en de bijbehorende Protobuf/abseil-payload, zodat de
+map als zelfstandige prefix in een eigen project te gebruiken is.
 
-## Inhoud van dit project
+> Migratie vanaf de vorige layout: `install-shared\` → `dist\msvc\x64\shared\1050.02\`
+> en `install-static\` → `dist\msvc\x64\static\1050.02\`. De oude mappen bestaan
+> niet meer (optie “netjes verhuizen”, geen snelkoppelingen).
 
-- `source\cppclient\client\` — de library-broncode (`EClientSocket`, `EReader`,
-  `EWrapper`, `Decimal`, …) plus 200 gegenereerde protobuf-bestanden in
-  `source\cppclient\client\protobuf\`.
-- `install-shared\`, `install-static\` — de gebouwde libraries (“prefixes”),
-  elk zelfstandig te gebruiken vanuit een eigen project.
-- `third_party\libbid\x64\libbid.lib` — Intel BID-decimal-library (`/MD`),
-  nodig door `Decimal.cpp`.
-- `vcpkg.json` — vcpkg-manifest dat Protobuf 5.29.5 vastpint (voor herbouwen).
-- `samples\Cpp\TestCppClient\` — IBKR-voorbeeldapplicatie (geen testsuite).
-- `AGENTS.md` — technische aantekeningen over de build en de gemaakte fixes.
+## Projectstructuur
 
----
+```
+TWS-API-Build/
+├─ CMakeLists.txt                  # superproject (versie-keuze, BID, vendor)
+├─ CMakePresets.json               # 6 presets: toolchain × shared/static
+├─ cmake/
+│  ├─ build-bid.cmake              # bouwt libbid uit broncode
+│  ├─ bid-sources.cmake            # BID-bronlijst (uit Intels makefile)
+│  ├─ twsapiConfig.cmake.in        # find_package(twsapi)-template
+│  ├─ bidConfig.cmake.in           # find_package(bid)-template
+│  └─ toolchains/
+│     ├─ mingw64.cmake             # LLVM-MinGW-toolchain (+ vcpkg-chain)
+│     └─ vcpkg-chain.cmake         # vindt vcpkg-toolchain op elke machine
+├─ vendor/
+│  └─ tws-api/
+│     └─ 1050.02/                  # IBKR-drop + onze CMake-overlay
+│        ├─ source/cppclient/      # de library-broncode
+│        ├─ source/proto/          # .proto-bestanden (bron voor protobuf)
+│        └─ samples/Cpp/TestCppClient/
+├─ third_party/
+│  └─ IntelRDFPMathLib/            # Intel BID-broncode (LIBRARY/)
+├─ patches/1050.02/                # platformspecific.patch + uitleg overlay
+├─ examples/
+│  ├─ consumer-test/               # rooktest tegen twsapi
+│  └─ bid-test/                    # rooktest tegen losse bid-library
+├─ scripts/
+│  ├─ build-matrix.ps1             # Windows: MSVC + MinGW bouwen/testen
+│  ├─ build-matrix.sh              # Linux: bouwen/testen
+│  ├─ new-tws-version.ps1          # nieuwe TWS-versie droppen
+│  └─ rename-project.ps1           # projectmap hernoemen (handstap)
+├─ dist/                           # gebouwde install-prefixes per toolchain
+└─ build/                          # CMake-build-trees per preset
+```
 
 ## 1. Vereisten
 
 ### Om tegen de meegeleverde libraries te linken
 
-- Windows, **x64**
-- Microsoft Visual Studio / MSVC (gebouwd met VS 2026, MSVC 19.52) of een
-  andere MSVC-toolchain met dezelfde runtime
-- **`/MD`-runtime** (`MultiThreadedDLL` / `MultiThreadedDebugDLL`) in je eigen
-  project — zie “Veelgemaakte fouten” onderaan
-- C++17 in je eigen project (`CMAKE_CXX_STANDARD 17`), omdat de headers en de
-  protobuf-gencode dit vereisen
-- CMake ≥ 3.16 (aanbevolen manier van linken, zie hieronder)
+- Platform/toolchain naar keuze: MSVC x64, MinGW-w64 x64 of Linux x64 —
+  kies de map die bij je toolchain hoort; meng ze nooit.
+- C++17 in je eigen project (headers + protobuf-gencode vereisen dit).
+- MSVC: `/MD`-runtime (`MultiThreadedDLL`/`MultiThreadedDebugDLL`) —
+  standaard in Visual Studio-projecten; zie “Veelgemaakte fouten”.
+- CMake ≥ 3.21 wordt aanbevolen voor het gebruik van de presets
+  (linken kan ook met alleen `find_package`, zie §3).
 
-De meegeleverde builds zijn **Release**. Wil je Debug gebruiken, bouw de
-library dan opnieuw in Debug (zie paragraaf 5) en koppel je app aan dezelfde
-configuratie.
+De meegeleverde builds zijn **Release**. Voor Debug dezelfde library in
+Debug-configuratie herbouwen (§6) en je app in dezelfde configuratie linken.
 
 ### Om zelf te herbouwen
 
-- Visual Studio met C++-workload (op deze machine: VS 18/2026 Community)
-- [vcpkg](https://github.com/Microsoft/vcpkg) (op deze machine: `C:\vcpkg`)
-- Internet bij de eerste build (vcpkg downloadt dan Protobuf/abseil; ≈11 min
-  per triplet, daarna via de binary cache)
+- MSVC: Visual Studio met C++-workload (gebouwd met VS 2026/MSVC 19.52).
+- MinGW: GNU MinGW-w64 via MSYS2 (op deze machine geïnstalleerd in de
+  UCRT64-omgeving, `C:\msys64\ucrt64\bin`, gcc 16.2). LLVM-MinGW
+  (clang + `ld.lld`) werkt **niet** voor protobuf: `ld.lld` synthetiseert de
+  `__start_pb_defaults`-symbolen niet die protobuf nodig heeft.
+- Linux: gcc of clang + CMake + vcpkg (`VCPKG_ROOT` gezet).
+- [vcpkg](https://github.com/Microsoft/vcpkg) — het root-`vcpkg.json` pint
+  Protobuf op **5.29.5** via een `builtin-baseline`; per build-tree wordt de
+  juiste triplet automatisch geïnstalleerd (≈11 min de eerste keer per
+  triplet, daarna binary-cache).
+- Internet bij de eerste build (vcpkg downloadt Protobuf/abseil-bronnen).
+
+Beide libraries (twsapi én bid) worden uit broncode gebouwd; er is geen
+vooraf gebouwde binary meer nodig. De Intel BID-broncode staat vendored in
+`third_party\IntelRDFPMathLib\` (zie ook §5 en §7).
 
 ---
 
 ## 2. Snelstart met CMake (aanbevolen)
 
-Maak in je eigen project een `CMakeLists.txt` zoals hieronder. Linken via het
-CMake-target `twsapi` is de enige ondersteunde manier — daarmee worden
+Linken via de CMake-targets is de enige ondersteunde manier — daarmee worden
 automatisch alle transitieve dependencies meegenomen (protobuf, abseil,
-`ws2_32`, threads en, voor de statische variant, de BID-library).
+`ws2_32`, threads en de BID-library).
 
 ```cmake
 cmake_minimum_required(VERSION 3.16)
@@ -68,62 +102,72 @@ project(mijn-app LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(twsapi REQUIRED)
+find_package(twsapi REQUIRED)     # dynamisch of statisch, afhankelijk van CMAKE_PREFIX_PATH
 add_executable(mijn-app main.cpp)
 target_link_libraries(mijn-app PRIVATE twsapi)
 ```
 
-Configureer met de gewenste variant (PowerShell, pad met spaties gequote):
+Configureer met de prefix die bij je toolchain + variant hoort
+(voorbeeld voor dit project, Windows/PowerShell):
 
 ```powershell
-# Dynamisch linken:
-cmake -S . -B build -A x64 -DCMAKE_PREFIX_PATH="$PWD\..\install-shared"
-
-# Statisch linken:
-cmake -S . -B build -A x64 -DCMAKE_PREFIX_PATH="$PWD\..\install-static"
-
-cmake --build build --config Release
+# MSVC dynamisch:
+cmake -S . -B build -A x64 -DCMAKE_PREFIX_PATH="$PWD\..\dist\msvc\x64\shared\1050.02"
+# MSVC statisch:
+cmake -S . -B build -A x64 -DCMAKE_PREFIX_PATH="$PWD\..\dist\msvc\x64\static\1050.02"
+# MinGW dynamisch (MinGW Makefiles-generator + toolchain):
+cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_TOOLCHAIN_FILE="$PWD\..\cmake\toolchains\mingw64.cmake" `
+  -DCMAKE_PREFIX_PATH="$PWD\..\dist\mingw\x64\shared\1050.02"
+cmake --build build --config Release   # --config alleen nodig bij multi-config (VS)
 ```
 
-> **Let op:** meng de twee varianten nooit. Kies per project óf
-> `install-shared` óf `install-static`.
+### Alleen de BID-library gebruiken (bijv. volumeberekeningen)
+
+De Intel BID-library is een zelfstandig installeerbaar package in exact
+dezelfde prefixen:
+
+```cmake
+find_package(bid REQUIRED)
+target_link_libraries(mijn-volume-app PRIVATE bid)   # targetnaam: bid (alias IntelDFP::bid in-tree)
+```
+
+De publieke headers staan in `<prefix>\include\bid\` (o.a. `bid_functions.h`);
+de ABI die `twsapi` intern gebruikt (`__bid64_add`, `__bid64_from_string`, …)
+is dezelfde als in `source\cppclient\client\Decimal.cpp`. Zie
+`examples\bid-test\main.cpp` voor een rekenvoorbeeld (volume × prijs).
 
 ### Runtime-vereisten per variant
 
-| | Dynamisch (`install-shared`) | Statisch (`install-static`) |
+| | Dynamisch | Statisch |
 |---|---|---|
-| Te deployen DLL's | `libtwsapi.dll` + `libprotobuf.dll` + `abseil_dll.dll` uit `install-shared\bin\` (zet die map op `PATH` of kopieer ze naast je exe) | géén twsapi/protobuf-DLL's nodig |
-| VC++-runtime | `MSVCP140.dll`/`VCRUNTIME140.dll` (via VC++ Redistributable of mee deployen) | idem (`/MD`-CRT blijft dynamisch) |
-| Header-include | `#include "EClientSocket.h"` (plat, zie §4) | idem |
+| Te deployen DLL's | Alle DLL's uit `<prefix>\bin\` (`libtwsapi.dll`, `libprotobuf.dll`, de abseil-DLL's), plus de runtime-DLL's van je toolchain (MSVC: VC++-redistributable; MinGW: `libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll` uit de MinGW-`bin\` van je MSYS2-UCRT64-installatie) | géén twsapi-/protobuf-DLL's; de toolchain-runtime blijft wel nodig — MSVC: de `/MD`-CRT (`MSVCP140`/`VCRUNTIME140` of redistributable); MinGW-static: alsnog `libstdc++-6.dll`, `libgcc_s_seh-1.dll` en `libwinpthread-1.dll` uit de MinGW-`bin\` (geverifieerd met `objdump -p`) |
+| Linux | gedeelde libs in `<prefix>/lib`, `LD_LIBRARY_PATH` wijst erheen of rpath | alleen de systeem-C-runtime blijft over |
 
 ---
 
-## 3. Structuur van een install-prefix
-
-Elke install-map (`install-shared\` en `install-static\`) heeft dezelfde
-indeling. Alleen de inhoud van `bin\` verschilt.
+## 3. Structuur van een install-prefix (`dist\...\1050.02\`)
 
 ```
-install-shared\                     install-static\
-├─ bin\                             ├─ include\
-│  ├─ libtwsapi.dll                 │  └─ twsapi\        ← alle headers (plat)
-│  ├─ libprotobuf.dll               ├─ lib\
-│  ├─ libprotobuf-lite.dll          │  ├─ libtwsapi.lib  ← statische library
-│  ├─ libprotoc.dll                 │  ├─ libprotobuf.lib, absl_*.lib, …
-│  └─ abseil_dll.dll                │  └─ cmake\twsapi\  ← CMake-config
-├─ include\                         ├─ share\            ← protobuf/abseil-configs
-│  └─ twsapi\                       ├─ debug\            ← debug-varianten van deps
-│     ├─ EClientSocket.h            └─ tools\protobuf\protoc.exe
-│     ├─ Decimal.h, …               (geen bin\: alles is statisch gelinkt)
-│     └─ *.pb.h (200 bestanden)
+<prefix>\
+├─ bin\                        # (alleen dynamisch) libtwsapi.dll + protobuf/abseil-DLL's
+├─ include\
+│  ├─ twsapi\                  # alle TWS-API-headers, plat (EClientSocket.h, Decimal.h, *.pb.h, …)
+│  └─ bid\                     # Intel BID-headers (bid_functions.h, …)
 ├─ lib\
-│  ├─ twsapi.lib                    ← import-library voor de DLL
-│  ├─ libprotobuf.lib, absl_*.lib, …
-│  └─ cmake\twsapi\twsapiConfig.cmake
-├─ debug\                           ← debug-varianten van de dependencies
-├─ share\                           ← CMake-configs van protobuf/abseil
-└─ tools\protobuf\protoc.exe        ← bijpassende protoc (5.29.5)
+│  ├─ libtwsapi.lib/.a         # twsapi (import- of statische library)
+│  ├─ libbid.lib/.a            # Intel BID
+│  ├─ libprotobuf.lib/.a, absl_*.lib/.a, …
+│  └─ cmake\
+│     ├─ twsapi\twsapiConfig.cmake (+ targets/version)
+│     └─ bid\bidConfig.cmake (+ targets/version)
+├─ share\                      # CMake-configs van protobuf/abseil (nodig voor find_package)
+├─ debug\                      # debug-varianten van de dependencies
+└─ tools\protobuf\protoc.exe   # bijpassende protoc 5.29.5 (Windows-builds)
 ```
+
+> Nooit losse bestanden uit een prefix kopiëren — `find_package(twsapi)`
+> heeft de volledige map nodig (`share\`, `debug\` en `tools\` horen erbij).
 
 ---
 
@@ -131,11 +175,11 @@ install-shared\                     install-static\
 
 ### Basispatroon: wrapper, socket-client en reader-thread
 
-Het IBKR-API-model: je subclasset `EWrapper` (of het kant-en-klare
-`DefaultEWrapper`), geeft die aan een `EClientSocket`, en laat een `EReader`
-de socket in een achtergrondthread uitlezen. Callbacks worden vervolgens in
-het **hoofdthread-pad** afgehandeld via `waitForSignal()` + `processMsgs()`
-(zie ook `samples\Cpp\TestCppClient\TestCppClient.cpp`).
+Het IBKR-API-model: subclass `EWrapper` (of het kant-en-klare
+`DefaultEWrapper`), geef die aan een `EClientSocket`, en laat een `EReader`
+de socket in een achtergrondthread uitlezen. Callbacks worden in het
+**hoofdthread-pad** afgehandeld via `waitForSignal()` + `processMsgs()`
+(zie ook `vendor\tws-api\1050.02\samples\Cpp\TestCppClient\TestCppClient.cpp`).
 
 ```cpp
 #include "Decimal.h"
@@ -208,20 +252,19 @@ int main() {
 
 Belangrijke punten:
 
-- `nextValidId` moet je opslaan vóór je orders plaatst (dat is het startpunt
-  van IBKR voor order-id's).
+- `nextValidId` moet je opslaan vóór je orders plaatst.
 - Gebruik per gelijktijdige verbinding een **uniek `clientId`**.
-- Vernietig de `EReader` vóór de `EClientSocket` (in het voorbeeld gebeurt dat
-  automatisch door de declaratievolgorde).
-- Voor alle request-methoden (`reqContractDetails`, `placeOrder`,
-  `reqHistoricalData`, …) en bijbehorende callbacks: zie de voorbeelden in
-  `samples\Cpp\TestCppClient\` (o.a. `ContractSamples.cpp`,
-  `OrderSamples.cpp`, `MarketDataSamplesProto.cpp`).
+- Vernietig de `EReader` vóór de `EClientSocket` (in het voorbeeld gebeurt
+  dat automatisch door de declaratievolgorde).
+- Voor alle request-methoden en callbacks: zie de voorbeelden in
+  `vendor\tws-api\1050.02\samples\Cpp\TestCppClient\`
+  (`ContractSamples.cpp`, `OrderSamples.cpp`, `MarketDataSamplesProto.cpp`).
 
 ### Decimal-wiskunde (BID)
 
-Prijzen en hoeveelheden in de API gebruiken het type `Decimal` (64-bits
-Intel BID-decimaal). Reken er altijd mee via `DecimalFunctions`:
+Prijzen en hoeveelheden gebruiken het type `Decimal` (64-bits Intel
+BID-decimaal, 16 cijfers precies). Reken er altijd mee via
+`DecimalFunctions`:
 
 ```cpp
 #include "Decimal.h"
@@ -233,14 +276,18 @@ Decimal som = DecimalFunctions::add(a, b);
 std::cout << DecimalFunctions::decimalStringToDisplay(som) << "\n";  // 3.75
 ```
 
+Buiten de TWS API om kun je `libbid` ook direct gebruiken (zie §2,
+`find_package(bid)`) — bijvoorbeeld voor volumeberekeningen met
+`__bid64_add`/`__bid64_mul`/`__bid64_from_string`/`__bid64_to_binary64`,
+of met de `bid64_*`-API uit `bid_functions.h`.
+
 > Bekende IBKR-eigenaardigheid: `stringToDecimal("2147483647")` (en enkele
 > andere sentinel-waarden) levert een lege weergave op in plaats van
 > `UNSET_DECIMAL`. Houd hier rekening mee bij eigen sentinel-controles.
 
 ### Headers includen
 
-Alle headers staan plat in `include\twsapi\` — er is geen submappen-configuratie
-nodig:
+Alle headers staan plat in `include\twsapi\`:
 
 ```cpp
 #include "EClientSocket.h"   // kern-client
@@ -256,7 +303,6 @@ nodig:
 ## 5. Verbinding maken met TWS / IB Gateway
 
 De library praat via een socket met een draaiende **TWS** of **IB Gateway**.
-Zonder zo'n proces kan er geen verbinding worden gemaakt.
 
 1. Start TWS of IB Gateway en log in (test met een **paper account**).
 2. Schakel de socket-API in: *Global Configuration → API → Settings →
@@ -277,105 +323,141 @@ Zonder zo'n proces kan er geen verbinding worden gemaakt.
 
 ---
 
-## 6. Handmatig linken zonder CMake (of vanuit Visual Studio)
+## 6. Zelf (opnieuw) bouwen
 
-Dit kan, maar wordt afgeraden — vooral de statische variant heeft veel
-transitieve dependencies. Gebruik bij voorkeur CMake (§2).
+Het superproject in de root kiest de vendor-versie
+(`-DTWSAPI_VERSION=…`, standaard de enige aanwezige drop) en bouwt eerst de
+`bid`-library uit `third_party\IntelRDFPMathLib\`, daarna `twsapi`.
 
-**Include-pad:** `<prefix>\include\twsapi`
-
-**Dynamisch** — extra dependencies in je project:
-`install-shared\lib\twsapi.lib`, `install-shared\lib\libprotobuf.lib`, `ws2_32.lib`
-(de protobuf/abseil-symbolen worden bij de dynamische variant via hun DLL's
-opgelost).
-
-**Statisch** — minimaal nodig:
-`install-static\lib\libtwsapi.lib`, alle `libprotobuf*.lib`/`absl_*.lib`/
-`utf8_range*.lib` uit `install-static\lib\`, `third_party\libbid\x64\libbid.lib`
-en `ws2_32.lib`. Het CMake-target regelt deze volgorde automatisch.
-
-> Let op: de geïnstalleerde statische configuratie verwijst naar de
-> BID-library via een absoluut pad (`third_party\libbid\x64\libbid.lib` in
-> deze map). Als je dit project verplaatst, hergeneer/bouw de library dan
-> opnieuw (§7) of pas dat pad aan.
-
-**Visual Studio-projectinstellingen (alternatief):**
-*C/C++ → Additional Include Directories:* `<prefix>\include\twsapi`;
-*Linker → Additional Dependencies:* zie hierboven; *Linker → Additional Library
-Directories:* `<prefix>\lib`. Runtime: `/MD` (of `/MDd` voor Debug).
-
----
-
-## 7. Zelf (opnieuw) bouwen
-
-De stappen hieronder zijn exact de gevolgde route op deze machine
-(PowerShell). Stap 3 (protobuf-payload kopiëren) is vereist: `cmake --install`
-alleen is niet zelfstandig, omdat het `twsapi`-target zijn protobuf-dependencies
-via de meegekopieerde CMake-configs oplost.
+### Windows (MSVC + MinGW) — matrixscript
 
 ```powershell
-$cmake = 'C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
-$tc = 'C:\vcpkg\scripts\buildsystems\vcpkg.cmake'
-# (Elke cmake ≥ 3.16 + vcpkg-toolchain werkt; bovenstaand pad is de
-#  meegeleverde CMake van Visual Studio op deze machine.)
-
-# git-safe-directory voor vcpkg (alleen nodig op deze machine):
-git config --global --add safe.directory C:/vcpkg
-
-# 1) Dynamische variant (protobuf als DLL's):
-& $cmake -S . -B build-shared -G 'Visual Studio 18 2026' -A x64 -DBUILD_SHARED_LIBS=ON `
-  -DCMAKE_TOOLCHAIN_FILE=$tc -DVCPKG_TARGET_TRIPLET=x64-windows `
-  -DCMAKE_INSTALL_PREFIX="$PWD\install-shared"
-& $cmake --build build-shared --config Release --parallel
-& $cmake --install build-shared --config Release
-
-# 2) Statische variant (protobuf statisch, /MD-CRT):
-& $cmake -S . -B build-static -G 'Visual Studio 18 2026' -A x64 -DBUILD_SHARED_LIBS=OFF `
-  -DCMAKE_TOOLCHAIN_FILE=$tc -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
-  -DCMAKE_INSTALL_PREFIX="$PWD\install-static"
-& $cmake --build build-static --config Release --parallel
-& $cmake --install build-static --config Release
-
-# 3) Protobuf/abseil-payload in dezelfde prefix kopiëren (per variant):
-$src = 'build-shared\vcpkg_installed\x64-windows'   # statisch: build-static\...\x64-windows-static-md
-$dst = 'install-shared'                              # statisch: install-static
-Copy-Item "$src\bin\*.dll" "$dst\bin" -Force        # statisch triplet heeft geen DLL's; overslaan indien leeg
-Copy-Item "$src\lib\*.lib" "$dst\lib" -Force
-Copy-Item "$src\include\*" "$dst\include" -Recurse -Force
-robocopy "$src\share" "$dst\share" /E | Out-Null    # exitcode 1/3 is oké
-robocopy "$src\debug" "$dst\debug" /E | Out-Null    # absl/protobuf-targets verwijzen ook naar debug-varianten
-robocopy "$src\tools" "$dst\tools" /E | Out-Null    # protoc.exe; vereist door protobuf-CMake-config
+.\scripts\build-matrix.ps1                                  # MSVC + MinGW, shared+static, incl. verificatie
+.\scripts\build-matrix.ps1 -Toolchains msvc                 # alleen MSVC
+.\scripts\build-matrix.ps1 -Toolchains mingw -Linkages shared
 ```
+
+Het script configureert per preset (`CMakePresets.json`: `msvc-shared`,
+`msvc-static`, `mingw-shared`, `mingw-static`), bouwt parallel, installeert
+naar `dist\…`, kopieert de vcpkg-payload (`bin/lib/include/share/debug/tools`)
+ernaast en verifieert vervolgens `examples\consumer-test` én
+`examples\bid-test` tegen elke install. Einde met `ALL PASS` of exitcode ≠ 0.
+
+Losse presets kan ook:
+
+```powershell
+cmake --preset msvc-shared
+cmake --build --preset msvc-shared --parallel
+cmake --install build\msvc-shared --config Release
+```
+
+### Linux
+
+Op de Linux-machine (vcpkg aanwezig, `VCPKG_ROOT` gezet):
+
+```bash
+./scripts/build-matrix.sh    # linux-shared + linux-static, incl. verificatie
+```
+
+De Linux-presets (`linux-shared`, `linux-static`) zijn via een
+host-conditie alleen op Linux zichtbaar. Standaard wordt op Linux de
+protobuf-code **geregenereerd** in de build-tree
+(`-DTWSAPI_GEN_PROTOBUF`, standaard AAN op Linux) omdat de meegeleverde
+Windows-gencode niet bij de Linux-protobuf hoort; bron van waarheid is
+`vendor\tws-api\<versie>\source\proto\*.proto`.
+
+### Handmatig per preset (referentie)
+
+| Preset | Generator | vcpkg-triplet | Prefix |
+|---|---|---|---|
+| `msvc-shared` | Visual Studio 18 2026 (x64) | `x64-windows` | `dist\msvc\x64\shared\<versie>\` |
+| `msvc-static` | Visual Studio 18 2026 (x64) | `x64-windows-static-md` | `dist\msvc\x64\static\<versie>\` |
+| `mingw-shared` | MinGW Makefiles | `x64-mingw-dynamic` | `dist\mingw\x64\shared\<versie>\` |
+| `mingw-static` | MinGW Makefiles | `x64-mingw-static` | `dist\mingw\x64\static\<versie>\` |
+| `linux-shared` | Unix Makefiles | `x64-linux` | `dist/linux/x64/shared/<versie>/` |
+| `linux-static` | Unix Makefiles | `x64-linux-release` | `dist/linux/x64/static/<versie>/` |
 
 Opmerkingen:
 
-- Het root-`vcpkg.json` pint Protobuf op **5.29.5** via een
-  `builtin-baseline`. Wijzig die baseline niet zonder ook de gegenereerde
-  `*.pb.*`-bestanden te regenereren met een passende `protoc` (de meegeleverde
-  `protoc.exe` staat in `install-shared\tools\protobuf\`).
-- Voor een Debug-build: verander `--config Release` in `--config Debug`
-  (artefacten krijgen dan de postfix `d`, bijv. `libtwsapid.lib`). Installeer
-  in dezelfde prefix; je app in Debug-configuratie pikt dan automatisch de
-  debug-library op.
-- Optioneel: `-DIBKR_BUILD_TESTCPPCLIENT=ON` bij de configure bouwt ook het
-  IBKR-voorbeeldprogramma `TestCppClient` mee (zie §8).
-- De meegeleverde `third_party\libbid\x64\libbid.lib` is al gebouwd (`/MD`,
-  MSVC). Alleen opnieuw bouwen als je van architectuur/CRT wisselt; de
-  exacte stappen staan in `AGENTS.md` (vanuit de Intel
-  RDFPMathLib-bronnen, met `/MD` toegevoegd aan de makefile-flags).
+- `cmake --install` alleen is **niet** zelfstandig: het `twsapi`-target lost
+  zijn protobuf-dependencies op via de meegekopieerde CMake-configs. Het
+  matrixscript voert de payload-kopie daarom automatisch uit.
+- Voor Debug: bouw met `--config Debug` en installeer in dezelfde prefix;
+  artefacten krijgen dan de postfix `d` (bijv. `libtwsapid.lib` bij MSVC-statisch).
+- Optioneel: `-DTWSAPI_BUILD_TESTCPPCLIENT=ON` bouwt ook het IBKR-demoprogramma.
 - Omdat bronbestanden via `file(GLOB …)` worden verzameld: na het toevoegen
   of verwijderen van bronbestanden de configure-stap opnieuw uitvoeren.
+- De presets op deze Windows-machine wijzen naar `C:\vcpkg`; op een andere
+  machine lost `cmake\toolchains\vcpkg-chain.cmake` de toolchain op via
+  `-DTWSAPI_VCPKG_CHAIN=…`, `$VCPKG_ROOT` of `.\vcpkg\`.
+
+---
+
+## 7. Nieuwe TWS API-versie droppen
+
+1. Pak de gedownloade IBKR-drop uit naar een tijdelijke map.
+2. Draai in dit project:
+
+   ```powershell
+   .\scripts\new-tws-version.ps1 -Version 1051.00 -DropPath C:\temp\tws-api-1051 -UpdatePins
+   ```
+
+   Het script kopieert `source\`, `samples\` en `API_VersionNum.txt` naar
+   `vendor\tws-api\1051.00\`, kopieert de overlay-CMakebestanden van de vorige
+   versie eroverheen, past `patches\<vorige-versie>\platformspecific.patch`
+   toe (of kopieert de gepatchte header als fallback), detecteert de
+   protobuf-gencodeversie en stelt de passende vcpkg-baseline voor.
+   Met `-UpdatePins` worden ook `vcpkg.json`, `CMakePresets.json` en de
+   standaardversie in de root-`CMakeLists.txt` bijgewerkt.
+3. Review de diff (`git diff vendor\tws-api\1051.00`) — IBKR kan tussen
+   versies bestanden hebben gewijzigd; de overlay veronderstelt de oude
+   bestandsindeling.
+4. Bouw en verifieer alles: `.\scripts\build-matrix.ps1` (Windows) resp.
+   `./scripts/build-matrix.sh` (Linux). Verwijder eventueel oude `build\`-trees
+   als de vcpkg-baseline is gewijzigd.
+
+IBKR wijzigt de protobuf-versie soms mee met een nieuwe API-versie; als de
+gegenereerde code in de drop een andere versie meldt dan de gepinde, schakel
+dan `TWSAPI_GEN_PROTOBUF` in of voer de baseline-stap uit het script uit.
+
+### libbid bijwerken
+
+Vervang de map `third_party\IntelRDFPMathLib\` door een nieuwere Intel
+RDFP Math Library-download (zelfde indeling met `LIBRARY\`), en regenereer
+indien nodig `cmake\bid-sources.cmake` uit de nieuwe `makefile.mak`
+(`BID_OBJS`-lijst). Zie `cmake\build-bid.cmake` voor de details van de
+gehanteerde configuratie (`CALL_BY_REF=0`, `GLOBAL_RND=0`, `GLOBAL_FLAGS=0`).
+
+Let op: op GNU-platforms (MinGW/Linux) worden `bid_fegetexceptflag.c` en
+`bid_fesetexceptflag.c` uitgesloten — Intels `fexcept_t`-typedef botst daar
+met de systeem-`<fenv.h>`. Niets anders in BID verwijst naar die twee
+symbolen; op MSVC worden ze wel meegebouwd.
+
+### Projectmap hernoemen (eenmalig, handmatig)
+
+De eigenlijke map heet nu nog `TWS API 1050.02`. Sluit Visual Studio en
+andere programma’s die de map gebruiken, en draai op de hostmachine:
+
+```powershell
+.\scripts\rename-project.ps1 -WhatIf   # preview
+.\scripts\rename-project.ps1           # hernoemt naar TWS-API-Build
+```
+
+Het script hernoemt de onderliggende map en herstelt daarna de bestaande
+junction-paden, zodat openstaande verwijzingen blijven werken. Bouw daarna
+minimaal één variant opnieuw — de geïnstalleerde statische config bevatte
+vroeger een absoluut BID-pad; met de broncode-build is dat verleden tijd,
+maar een regressiecheck blijft verstandig.
 
 ---
 
 ## 8. Het IBKR-voorbeeldprogramma (TestCppClient)
 
-`samples\Cpp\TestCppClient\` is een interactief demonstratieprogramma — geen
-testsuite. Het verstuurt o.a. demo-orders; gebruik het **alleen met een paper
-account** en een draaiende TWS/Gateway.
-
-Bouwen kan met `-DIBKR_BUILD_TESTCPPCLIENT=ON` (zie §7), of open
-`TestCppClient.sln` in Visual Studio. Starten:
+`vendor\tws-api\1050.02\samples\Cpp\TestCppClient\` is een interactief
+demonstratieprogramma — geen testsuite. Het verstuurt o.a. demo-orders;
+gebruik het **alleen met een paper account** en een draaiende TWS/Gateway.
+Bouwen: configureer met `-DTWSAPI_BUILD_TESTCPPCLIENT=ON` (zie §6) of open
+de `.sln` in Visual Studio. Starten:
 
 ```
 TestCppClient.exe [host] [poort] [connectOptions]   # standaard 127.0.0.1:7496
@@ -387,26 +469,30 @@ TestCppClient.exe [host] [poort] [connectOptions]   # standaard 127.0.0.1:7496
 
 | Symptoom | Oorzaak | Oplossing |
 |---|---|---|
-| `LNK2038: mismatch detected for 'RuntimeLibrary'` | CRT-mismatch (`/MT` vs `/MD`, of Debug/Release door elkaar) | Zet je project op dezelfde runtime als de library: **`/MD`** (Release) of `/MDd` (Debug). Nooit de dynamische en statische prefix mengen. |
-| Runtime-crash bij het aanroepen van API-functies | Debug-exe met Release-DLL (of omgekeerd) | Gebruik overal dezelfde configuratie. De meegeleverde builds zijn Release; voor Debug de library in Debug herbouwen (§7). |
-| “DLL niet gevonden” (`libtwsapi.dll`, `libprotobuf.dll`, `abseil_dll.dll`) | `install-shared\bin` niet op `PATH` en niet naast de exe | Zet `install-shared\bin` op `PATH` of kopieer de DLL's naast je exe (of gebruik de statische variant). |
-| `0xC000007B` / “bad image” | 32-bits app tegen x64-library, of verkeerde configuratie | Bouw je app als **x64** en in dezelfde configuratie (Release) als de library. |
-| 126× `LNK2019 … absl::lts_20250127 …` (statisch) | Handmatig gelinkt zonder de abseil-libraries, of oude CMake-config gebruikt | Gebruik `find_package(twsapi REQUIRED)` met de meegeleverde config (hersteld: `Protobuf CONFIG`). Handmatig: alle `absl_*.lib`, `utf8_range` en `libbid.lib` toevoegen. |
-| `Could NOT find Protobuf (missing: Protobuf_PROTOC_EXECUTABLE)` | Alleen `lib\include` van een prefix gebruikt zonder `tools\`/`share\` | Gebruik de volledige meegeleverde prefix (§3/§7 stap 3), niet losse bestanden. |
-| Verbinden lukt niet (`eConnect` → false) | TWS/Gateway draait niet, socket-API uitgeschakeld, verkeerde poort of ontbrekend Trusted IP | Zie §5. Controleer poort + client-id en of er elders al een verbinding met hetzelfde client-id actief is. |
-| Linkfouten naar `__bid64_*` (statisch, handmatig) | `libbid.lib` niet meegelinkt | Voeg `third_party\libbid\x64\libbid.lib` toe aan je linker-invoer (via CMake gaat dit automatisch). |
-| Protobuf-versiefouten na regenereren van `.proto` | `protoc`-versie ≠ 5.29.5 | Regenereren met de meegeleverde `install-shared\tools\protobuf\protoc.exe` (5.29.5), of niet regenereren en de meegeleverde gencode gebruiken (§7). |
+| `LNK2038: mismatch detected for 'RuntimeLibrary'` (MSVC) | CRT-mismatch (`/MT` vs `/MD`, of Debug/Release door elkaar) | Zet je project op dezelfde runtime als de library: **`/MD`** (of `/MDd` voor Debug). Nooit prefixes/toolchains mengen. |
+| Runtime-crash bij API-aanroepen | Debug-exe met Release-library (of omgekeerd) | Overal dezelfde configuratie gebruiken. |
+| “DLL niet gevonden” (`libtwsapi.dll`, `libprotobuf.dll`, `abseil_dll.dll`, `libstdc++-6.dll`, …) | `bin\` van de prefix niet op `PATH` / niet naast de exe | DLL’s uit de prefix (en, bij MinGW, uit de LLVM-MinGW-`bin`) op `PATH` zetten of naast de exe kopiëren. Statisch linken vermijdt de twsapi/protobuf-DLL’s. |
+| `0xC000007B` / “bad image” | 32-bits app tegen x64-library, of verkeerde configuratie | App als **x64** bouwen, in dezelfde configuratie als de library. |
+| `LNK2019 … absl::lts_…` (statisch, MSVC) | Handmatig gelinkt zonder abseil-libraries, of een oude/ingekorte prefix gebruikt | `find_package(twsapi)` gebruiken met de volledige prefix (§3); handmatig: alle `absl_*.lib`/`utf8_range` uit `lib\` toevoegen. |
+| `Could NOT find Protobuf (missing: Protobuf_PROTOC_EXECUTABLE)` | Alleen `lib\include` van een prefix overgenomen | Volledige prefix gebruiken incl. `share\`, `debug\` en `tools\` (§6, stap payload-kopie). |
+| Verbinden lukt niet (`eConnect` → false) | TWS/Gateway draait niet, socket-API uit, verkeerde poort, ontbrekend Trusted IP, of clientId al in gebruik | Zie §5. |
+| Linkfouten naar `__bid64_*` bij handmatig linken | `libbid` niet meegelinkt | Via CMake gaat dit automatisch (`bid`-target). Handmatig: `libbid.lib/.a` uit dezelfde prefix toevoegen. |
+| MinGW-exe start niet (“libstdc++-6.dll not found”) | MinGW-runtime-DLL’s ontbreken | De `bin\` van je MSYS2-UCRT64-installatie (hier: `C:\msys64\ucrt64\bin`) op `PATH` zetten of de DLL’s naast de exe kopiëren; of statisch linken tegen de `mingw-static`-prefix. |
+| `undefined symbol: __start_pb_defaults` (MinGW-linkfout) | LLVM-MinGW (`ld.lld`) kan protobufs sectiesymbolen niet maken | Gebruik GNU-MinGW (MSYS2 UCRT64, `ld.bfd`) als toolchain — zie §1. |
+| Protobuf-versiefouten na het regenereren van `.proto` | `protoc`-versie ≠ gencode-versie in de drop | De meegeleverde `tools\protobuf\protoc.exe` (5.29.5) gebruiken, of `-DTWSAPI_GEN_PROTOBUF` met de bij de triplet passende protoc (§6/§7). |
+| Preset-fout (“Invalid macro expansion…”) | Te oude CMake voor preset-versie 10 / `$env{}` in `toolchainFile` | Gebruik een recente CMake (≥ 3.25) en de meegeleverde `vcpkg-chain.cmake` i.p.v. een `$env{}`-pad in presets (§6). |
 
 ---
 
 ## 10. Licenties en versie-informatie
 
-- **IBKR TWS API**: GPL-3.0 (zie `LICENSE` en de headers in de bronbestanden).
-  Controleer wat dit betekent voor je eigen applicatie/distributie; dit is
-  geen juridisch advies.
-- **Protobuf / abseil**: BSD-3-Clause / Apache-2.0 (zie `THIRD_PARTY_LICENSES\`).
+- **IBKR TWS API**: GPL-3.0 (zie `vendor\tws-api\1050.02\LICENSE` en de
+  headers in de bronbestanden). Controleer wat dit betekent voor je eigen
+  applicatie/distributie; dit is geen juridisch advies.
+- **Protobuf / abseil**: BSD-3-Clause / Apache-2.0 (zie
+  `vendor\tws-api\1050.02\THIRD_PARTY_LICENSES\`).
 - **Intel BID-library**: Intel-licentie, zie
-  `third_party\libbid\INTEL_BID_LICENSE.txt`.
-- Versies: TWS API **1050.02** (`API_VersionNum.txt`), Protobuf C++ **5.29.5**,
-  C++-standaard **17**, platform **Windows x64**, runtime **/MD**, configuratie
-  **Release** (Debug-build: zie §7).
+  `third_party\IntelRDFPMathLib\eula.txt`.
+- Versies: TWS API **1050.02** (`vendor\tws-api\1050.02\API_VersionNum.txt`),
+  Protobuf C++ **5.29.5**, C++-standaard **17**, platform **Windows/Linux x64**,
+  configuratie **Release** (Debug: zie §6).
